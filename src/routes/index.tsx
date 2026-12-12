@@ -1,15 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import {
-  Camera,
-  Check,
-  Clock,
-  Hammer,
-  Lock,
-  MapPin,
-  Minus,
-  Plus,
-  ShieldCheck,
-} from "lucide-react";
+import { lazy, Suspense } from "react";
+import { Camera, Check, Clock, Hammer, Lock, MapPin, Minus, Plus, ShieldCheck } from "lucide-react";
 import heroDebarrasseurs from "@/assets/hero-debarrasseurs-action.jpg";
 import galleryEquipe from "@/assets/gallery-equipe.jpg";
 import galleryAvant from "@/assets/gallery-avant.jpg";
@@ -20,6 +11,8 @@ import serviceVideMaison from "@/assets/service-vide-maison.jpg";
 import serviceDiogene from "@/assets/service-diogene.jpg";
 import { CITIES } from "@/lib/cities";
 import { PRICING, computePrice, euro } from "@/lib/pricing";
+
+const FranceProsMap = lazy(() => import("@/components/site/france-pros-map"));
 
 const DESCRIPTION =
   "Débarrasseurs vérifiés partout en France : devis rapide par IA à partir de vos photos, propositions de pros près de chez vous et paiement bloqué jusqu'à la fin du chantier.";
@@ -221,8 +214,6 @@ const faq = [
   },
 ];
 
-const FEATURED_CITIES = CITIES.slice(0, 15);
-
 /* ---------- Styles réutilisés ---------- */
 
 const wrap = "mx-auto w-full max-w-[1160px] px-4 sm:px-6 lg:px-10";
@@ -332,6 +323,36 @@ function Home() {
             text={`${CITIES.length} pages villes, ${REGION_COUNT} régions`}
           />
         </ul>
+      </section>
+
+      {/* Carte de France des pros */}
+      <section id="carte" className={`${section} scroll-mt-20`}>
+        <div className={wrap}>
+          <div className="flex flex-wrap items-end justify-between gap-6">
+            <div>
+              <h2 className={h2}>Les pros près de chez vous</h2>
+              <p className={lead}>
+                Cliquez sur votre ville, découvrez les débarrasseurs qui interviennent chez vous,
+                puis ouvrez leur profil : avis, photos de chantiers et prix moyen au m³.
+              </p>
+            </div>
+            <Link to="/debarras" className={`${btnOutline} min-h-11 px-5 text-[15px]`}>
+              Voir les {CITIES.length} villes
+            </Link>
+          </div>
+          <div className="mt-9">
+            <Suspense
+              fallback={
+                <div
+                  className="h-[560px] w-full animate-pulse rounded-[28px] bg-[#F2FAF4]"
+                  aria-hidden="true"
+                />
+              }
+            >
+              <FranceProsMap />
+            </Suspense>
+          </div>
+        </div>
       </section>
 
       {/* Services */}
@@ -672,40 +693,6 @@ function Home() {
             className="mt-7 inline-block font-bold text-[#6EDC97] hover:underline"
           >
             Vous êtes prescripteur ? Devenez partenaire
-          </Link>
-        </div>
-      </section>
-
-      {/* Villes */}
-      <section id="villes" className={`${section} scroll-mt-20`}>
-        <div className={wrap}>
-          <div className="flex flex-wrap items-end justify-between gap-6">
-            <div>
-              <h2 className={h2}>Débarras dans votre ville</h2>
-              <p className={lead}>
-                {CITIES.length} villes ont leur page, avec les contraintes locales : stationnement,
-                étages, quartiers.
-              </p>
-            </div>
-            <Link to="/professionnels" className={`${btnOutline} min-h-11 px-5 text-[15px]`}>
-              Voir les pros par région
-            </Link>
-          </div>
-          <ul className="mt-8 grid grid-cols-2 gap-x-6 border-t border-border pt-4 sm:grid-cols-3 lg:grid-cols-5">
-            {FEATURED_CITIES.map((city) => (
-              <li key={city.slug}>
-                <Link
-                  to="/debarras/$ville"
-                  params={{ ville: city.slug }}
-                  className="block py-1.5 text-[15px] text-brand-ink hover:text-primary hover:underline"
-                >
-                  Débarras {city.preposition}
-                </Link>
-              </li>
-            ))}
-          </ul>
-          <Link to="/debarras" className="mt-5 inline-block font-bold text-primary hover:underline">
-            Voir les {CITIES.length} villes
           </Link>
         </div>
       </section>

@@ -239,7 +239,7 @@ function AuthPage() {
       <div className="relative mx-auto grid max-w-6xl gap-10 px-4 py-14 lg:grid-cols-[1fr_minmax(0,560px)] lg:py-20">
         <aside className="hidden flex-col justify-center lg:flex">
           <span className="inline-flex w-fit items-center gap-2 rounded-full border border-border bg-card px-3 py-1 text-xs font-medium text-muted-foreground">
-            <BadgeCheck className="size-3.5 text-primary" /> +850 débarrasseurs partout en France
+            <BadgeCheck className="size-3.5 text-primary" /> Débarrasseurs vérifiés partout en France
           </span>
           <h2 className="mt-5 max-w-md pb-1 text-3xl font-extrabold sm:text-4xl leading-[1.15] tracking-tight [text-wrap:balance]">
             Le débarras, <span className="text-primary">simple et transparent.</span>

@@ -4,6 +4,8 @@ export type PublicPro = {
   service_types: string[]; logo_path: string | null; portfolio_paths: string[];
   siret_verified: boolean; insurance_verified: boolean; completed_count: number;
   reviews: PublicReview[]; logo_url?: string; portfolio_urls?: string[];
+  /** Prix moyen au m³ renseigné par le pro (null tant qu'il ne l'a pas indiqué). */
+  price_per_m3?: number | null;
 };
 export const REGIONS = [
   { name: "Auvergne-Rhône-Alpes", departments: "01 03 07 15 26 38 42 43 63 69 73 74" },

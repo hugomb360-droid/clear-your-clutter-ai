@@ -1,12 +1,18 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { ArrowUpRight, Trash2 } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
-import { SpaceCard, StatusPill, sBtnSoft } from "@/components/space/space-kit";
+import {
+  SpaceCard,
+  StatusPill,
+  fieldClass,
+  sBtnPrimary,
+  sBtnSoft,
+} from "@/components/space/space-kit";
 import { supabase } from "@/integrations/supabase/client";
 import type { Tables } from "@/integrations/supabase/types";
 import { ProfileCompletion } from "./profile-completion";
@@ -22,6 +28,18 @@ const DOCUMENTS = [
 export function ProPublicProfileEditor({ profile }: { profile: Tables<"pro_profiles"> }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);
+  const [price, setPrice] = useState(
+    profile.price_per_m3 === null || profile.price_per_m3 === undefined
+      ? ""
+      : String(profile.price_per_m3).replace(".", ","),
+  );
+  useEffect(() => {
+    setPrice(
+      profile.price_per_m3 === null || profile.price_per_m3 === undefined
+        ? ""
+        : String(profile.price_per_m3).replace(".", ","),
+    );
+  }, [profile.price_per_m3]);
 
   async function update(values: Partial<Tables<"pro_profiles">>) {
     const { error } = await supabase
@@ -101,6 +119,24 @@ export function ProPublicProfileEditor({ profile }: { profile: Tables<"pro_profi
     }
   }
 
+  async function savePrice() {
+    const raw = price.trim().replace(",", ".");
+    const value = raw === "" ? null : Number(raw);
+    if (value !== null && (!Number.isFinite(value) || value < 20 || value > 500)) {
+      toast.error("Prix au m³ invalide", { description: "Indiquez un montant entre 20 et 500 €." });
+      return;
+    }
+    setBusy(true);
+    try {
+      await update({ price_per_m3: value === null ? null : Math.round(value * 100) / 100 });
+      toast.success(value === null ? "Prix au m³ retiré" : "Prix moyen au m³ enregistré");
+    } catch {
+      toast.error("Enregistrement impossible", { description: "Réessayez dans un instant." });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const fileInput = "mt-2 h-11 cursor-pointer rounded-xl file:mr-3 file:font-semibold";
 
   return (
@@ -133,6 +169,40 @@ export function ProPublicProfileEditor({ profile }: { profile: Tables<"pro_profi
           disabled={busy}
           onCheckedChange={togglePublic}
         />
+      </div>
+
+      <div className="mt-5 rounded-2xl border border-border p-4">
+        <Label htmlFor="price-per-m3" className="text-sm font-bold text-brand-ink">
+          Prix moyen au m³ (TTC)
+        </Label>
+        <p className="mt-1 text-xs text-muted-foreground">
+          Votre tarif habituel pour un débarras courant. Il s'affiche sur votre profil public et sur
+          la carte de France, pour que les clients vous comparent. Vos propositions restent libres.
+        </p>
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <div className="relative w-40">
+            <input
+              id="price-per-m3"
+              inputMode="decimal"
+              placeholder="Ex : 95"
+              value={price}
+              disabled={busy}
+              onChange={(e) => setPrice(e.target.value)}
+              className={`${fieldClass} pr-14`}
+            />
+            <span className="pointer-events-none absolute right-4 top-1/2 -translate-y-1/2 text-sm font-semibold text-muted-foreground">
+              €/m³
+            </span>
+          </div>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void savePrice()}
+            className={sBtnPrimary}
+          >
+            Enregistrer
+          </button>
+        </div>
       </div>
 
       <div className="mt-6 grid gap-6 sm:grid-cols-2">

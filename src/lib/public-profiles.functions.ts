@@ -10,6 +10,7 @@ const publicProSchema = z.object({
   siret_verified: z.boolean(), insurance_verified: z.boolean(), completed_count: z.number(),
   reviews: z.array(z.object({ rating: z.number(), comment: z.string().nullable(), created_at: z.string() })),
 });
+const priceRowSchema = z.object({ slug: z.string(), price_per_m3: z.coerce.number().positive() });
 export const getPublicProfessionals = createServerFn({ method: "GET" }).handler(async (): Promise<PublicPro[]> => {
   const url = process.env['SUPABASE_URL'];
   const key = process.env['SUPABASE_PUBLISHABLE_KEY'];
@@ -26,7 +27,14 @@ export const getPublicProfessionals = createServerFn({ method: "GET" }).handler(
   const { data, error } = await s.rpc("list_public_professionals");
   if (error) throw new Error("Impossible de charger les professionnels.");
   const profiles = z.array(publicProSchema).parse(data);
-  return Promise.all(profiles.map(async pro => {
+  // Le prix moyen au m³ est facultatif : si la fonction n'est pas encore disponible, on l'ignore.
+  const prices = new Map<string, number>();
+  try {
+    const { data: priceRows, error: priceError } = await s.rpc("list_public_pro_prices");
+    if (!priceError) for (const row of z.array(priceRowSchema).parse(priceRows ?? [])) prices.set(row.slug, row.price_per_m3);
+  } catch { /* prix indisponibles : l'annuaire reste affiché */ }
+  return Promise.all(profiles.map(async raw => {
+    const pro: PublicPro = { ...raw, price_per_m3: prices.get(raw.slug) ?? null };
     const paths = [pro.logo_path, ...pro.portfolio_paths].filter((p): p is string => Boolean(p));
     if (!paths.length) return pro;
     const { data: signed, error: signError } = await s.storage.from("pro-public-media").createSignedUrls(paths, 3600);

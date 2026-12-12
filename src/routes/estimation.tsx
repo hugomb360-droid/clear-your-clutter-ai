@@ -1,28 +1,51 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import {
+  ArrowLeft,
+  ArrowRight,
   Camera,
   Check,
+  ImagePlus,
   Loader2,
   Lock,
+  Mail,
   PencilLine,
-  ShieldCheck,
   Sparkles,
   Trash2,
 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { toast } from "sonner";
 import { z } from "zod";
-import { Badge } from "@/components/ui/badge";
-import { useAuth } from "@/hooks/useAuth";
-import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { btnOutline, btnPrimary } from "@/components/site/page-kit";
+import { useAuth } from "@/hooks/useAuth";
 import { supabase } from "@/integrations/supabase/client";
+import { lovable } from "@/integrations/lovable/index";
 import { estimateClearance } from "@/lib/estimate.functions";
-import { dataUrlToBlob, fileToDataUrl } from "@/lib/image";
-import { estimateManualPrice } from "@/lib/manual-estimate";
+import { fileToDataUrl } from "@/lib/image";
+import {
+  ACCESS_OPTIONS,
+  ACCESS_PRICING,
+  ANNEX_OPTIONS,
+  CLUTTER_OPTIONS,
+  MANUAL_ACCESS_OPTIONS,
+  SANITATION_OPTIONS,
+  clearDraft,
+  loadDraft,
+  manualEstimateFor,
+  publishQuoteDraft,
+  saveDraft,
+  takePendingDraft,
+  type AccessLevel,
+  type AnnexKey,
+  type ClutterKey,
+  type Draft,
+  type ManualAccessKey,
+  type Mode,
+  type SanitationKey,
+} from "@/lib/quote-draft";
 import { PROPERTY_LABELS, euro, type EstimationResult, type PropertyType } from "@/lib/pricing";
 
 const searchSchema = z.object({
@@ -54,154 +77,159 @@ export const Route = createFileRoute("/estimation")({
   component: EstimationRoute,
 });
 
-const DRAFT_KEY = "clearo-draft";
+const STEPS = ["Photos", "Logement", "Prix", "Envoi"] as const;
+const MAX_PHOTOS = 8;
 
-type Mode = "photo" | "manuel";
+const inputClass = "h-12 rounded-xl text-base";
+const labelClass = "text-[15px] font-bold text-brand-ink";
 
-type AccessLevel = "facile" | "moyen" | "difficile";
+/* ---------- Briques de présentation ---------- */
 
-const ACCESS_OPTIONS: { key: AccessLevel; label: string; hint: string }[] = [
-  { key: "facile", label: "Accès facile", hint: "Plain-pied, ascenseur ou camion à proximité" },
-  { key: "moyen", label: "Accès moyen", hint: "Quelques étages, couloirs étroits" },
-  {
-    key: "difficile",
-    label: "Accès difficile",
-    hint: "Étages sans ascenseur, cour, stationnement compliqué",
-  },
-];
+function Stepper({ step, onGo }: { step: number; onGo: (index: number) => void }) {
+  return (
+    <ol className="flex items-center gap-2" aria-label="Étapes de la demande">
+      {STEPS.map((label, index) => {
+        const done = index < step;
+        const current = index === step;
+        return (
+          <li
+            key={label}
+            className={`flex items-center gap-2 ${index < STEPS.length - 1 ? "flex-1" : ""}`}
+          >
+            <button
+              type="button"
+              disabled={!done}
+              onClick={() => onGo(index)}
+              aria-current={current ? "step" : undefined}
+              className="flex items-center gap-2 disabled:cursor-default"
+            >
+              <span
+                className={`flex size-8 items-center justify-center rounded-full text-sm font-extrabold ${
+                  done
+                    ? "bg-primary text-primary-foreground"
+                    : current
+                      ? "bg-brand-ink text-white"
+                      : "border border-border bg-white text-muted-foreground"
+                }`}
+              >
+                {done ? <Check className="size-4" strokeWidth={3} aria-hidden="true" /> : index + 1}
+              </span>
+              <span
+                className={`hidden text-sm font-bold sm:inline ${
+                  current ? "text-brand-ink" : "text-muted-foreground"
+                }`}
+              >
+                {label}
+              </span>
+            </button>
+            {index < STEPS.length - 1 && (
+              <span
+                aria-hidden="true"
+                className={`h-0.5 flex-1 rounded-full ${done ? "bg-primary" : "bg-border"}`}
+              />
+            )}
+          </li>
+        );
+      })}
+    </ol>
+  );
+}
 
-const ACCESS_PRICING: Record<
-  AccessLevel,
-  { floor: number; hasElevator: boolean; hardAccess: boolean }
-> = {
-  facile: { floor: 0, hasElevator: true, hardAccess: false },
-  moyen: { floor: 2, hasElevator: false, hardAccess: false },
-  difficile: { floor: 3, hasElevator: false, hardAccess: true },
-};
-
-type AnnexKey = "garage" | "cave" | "sous-sol" | "dependance";
-type ClutterKey = "normal" | "encombre" | "compulsif";
-type SanitationKey = "normal" | "poussiereux" | "insalubre" | "diogene";
-type ManualAccessKey = "facile" | "moyen" | "complique" | "tres_complique";
-
-const ANNEX_OPTIONS: { key: AnnexKey; label: string }[] = [
-  { key: "garage", label: "Un garage" },
-  { key: "cave", label: "Une cave" },
-  { key: "sous-sol", label: "Un sous-sol" },
-  { key: "dependance", label: "Une dépendance" },
-];
-
-const CLUTTER_OPTIONS: { key: ClutterKey; label: string }[] = [
-  { key: "normal", label: "Encombrement normal" },
-  { key: "encombre", label: "Plutôt encombré" },
-  { key: "compulsif", label: "Accumulation compulsive" },
-];
-
-const SANITATION_OPTIONS: { key: SanitationKey; label: string; hint: string }[] = [
-  { key: "normal", label: "Normal", hint: "Compris : balayage des sols" },
-  { key: "poussiereux", label: "Poussiéreux", hint: "Compris : balayage des sols" },
-  { key: "insalubre", label: "Insalubre", hint: "Compris : lessivage des sols, nettoyage" },
-  {
-    key: "diogene",
-    label: "Syndrome de Diogène",
-    hint: "Compris : désinfection, lessivage des sols, nettoyage",
-  },
-];
-
-const MANUAL_ACCESS_OPTIONS: {
-  key: ManualAccessKey;
-  label: string;
-  hint: string;
-  floor: number;
-  hasElevator: boolean;
-}[] = [
-  { key: "facile", label: "Facile", hint: "Rez-de-chaussée", floor: 0, hasElevator: true },
-  { key: "moyen", label: "Moyen", hint: "Étage avec ascenseur", floor: 2, hasElevator: true },
-  {
-    key: "complique",
-    label: "Compliqué",
-    hint: "Étage sans ascenseur",
-    floor: 2,
-    hasElevator: false,
-  },
-  {
-    key: "tres_complique",
-    label: "Très compliqué",
-    hint: "Étage avec accès étroit",
-    floor: 3,
-    hasElevator: false,
-  },
-];
-
-function OptionCard({
+function Choice({
   selected,
   label,
   hint,
   onSelect,
+  multi = false,
 }: {
   selected: boolean;
   label: string;
-  hint?: string;
+  hint?: string | undefined;
+  onSelect: () => void;
+  multi?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-pressed={selected}
+      className={`flex items-start gap-3 rounded-2xl border-2 p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-bright ${
+        selected ? "border-primary bg-brand-soft" : "border-border bg-white hover:border-primary/50"
+      }`}
+    >
+      <span
+        className={`mt-0.5 flex size-5 shrink-0 items-center justify-center border-2 ${
+          multi ? "rounded-md" : "rounded-full"
+        } ${selected ? "border-primary bg-primary text-primary-foreground" : "border-border"}`}
+      >
+        {selected && <Check className="size-3" strokeWidth={4} aria-hidden="true" />}
+      </span>
+      <span>
+        <span className="block text-[15px] font-bold text-brand-ink">{label}</span>
+        {hint && <span className="mt-0.5 block text-[13px] text-muted-foreground">{hint}</span>}
+      </span>
+    </button>
+  );
+}
+
+function Pill({
+  selected,
+  children,
+  onSelect,
+}: {
+  selected: boolean;
+  children: ReactNode;
   onSelect: () => void;
 }) {
   return (
     <button
       type="button"
       onClick={onSelect}
-      className={`flex items-start gap-3 rounded-2xl border p-4 text-left transition-colors ${
-        selected ? "border-primary bg-brand-soft" : "border-border hover:bg-secondary"
+      aria-pressed={selected}
+      className={`min-h-11 rounded-full border-2 px-5 text-[15px] font-bold transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-bright ${
+        selected
+          ? "border-primary bg-primary text-primary-foreground"
+          : "border-border bg-white text-brand-ink hover:border-primary/50"
       }`}
     >
-      <span
-        className={`mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border ${
-          selected ? "border-primary" : "border-border"
-        }`}
-      >
-        {selected && <span className="size-2 rounded-full bg-primary" />}
-      </span>
-      <span>
-        <span className="block text-sm font-semibold">{label}</span>
-        {hint && <span className="mt-1 block text-xs text-muted-foreground">{hint}</span>}
-      </span>
+      {children}
     </button>
   );
 }
 
-type Draft = {
-  mode: Mode;
-  photos: string[];
-  propertyType: PropertyType;
-  surface: string;
-  floor: string;
-  hasElevator: boolean;
-  accessLevel: AccessLevel;
-  annexes: AnnexKey[];
-  annexSurface: string;
-  clutter: ClutterKey;
-  sanitation: SanitationKey;
-  manualAccess: ManualAccessKey;
-  notes: string;
-  postalCode: string;
-  city: string;
-  address: string;
-  phone: string;
-  fullName: string;
-  desiredDate: string;
-  result: EstimationResult | null;
-};
+function Question({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <p className={labelClass}>{title}</p>
+      {hint && <p className="mt-0.5 text-[13px] text-muted-foreground">{hint}</p>}
+      <div className="mt-3">{children}</div>
+    </div>
+  );
+}
+
+/* ---------- Page ---------- */
 
 function EstimationPage() {
   const navigate = useNavigate();
   const { type: requestedMode } = Route.useSearch();
+  const { user } = useAuth();
   const estimate = useServerFn(estimateClearance);
   const fileInput = useRef<HTMLInputElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
 
-  const [mode, setMode] = useState<Mode | null>(null);
+  const [mode, setMode] = useState<Mode | null>(requestedMode ?? null);
+  const [step, setStep] = useState(0);
   const [photos, setPhotos] = useState<string[]>([]);
   const [propertyType, setPropertyType] = useState<PropertyType>("appartement");
   const [surface, setSurface] = useState("");
-  const [floor, setFloor] = useState("0");
-  const [hasElevator, setHasElevator] = useState(false);
   const [accessLevel, setAccessLevel] = useState<AccessLevel>("facile");
   const [annexes, setAnnexes] = useState<AnnexKey[]>([]);
   const [annexSurface, setAnnexSurface] = useState("");
@@ -216,53 +244,33 @@ function EstimationPage() {
   const [fullName, setFullName] = useState("");
   const [desiredDate, setDesiredDate] = useState("");
   const [result, setResult] = useState<EstimationResult | null>(null);
-  const [showManualEstimate, setShowManualEstimate] = useState(false);
+  const [resultSignature, setResultSignature] = useState("");
   const [analyzing, setAnalyzing] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const [dragging, setDragging] = useState(false);
 
-  useEffect(() => {
-    const raw = sessionStorage.getItem(DRAFT_KEY);
-    if (!raw) {
-      if (requestedMode) setMode(requestedMode);
-      return;
-    }
-    try {
-      const draft = JSON.parse(raw) as Draft;
-      setMode(draft.mode ?? requestedMode ?? null);
-      setPhotos(draft.photos ?? []);
-      setPropertyType(draft.propertyType ?? "appartement");
-      setSurface(draft.surface ?? "");
-      setFloor(draft.floor ?? "0");
-      setHasElevator(Boolean(draft.hasElevator));
-      setAccessLevel(draft.accessLevel ?? "facile");
-      setAnnexes(draft.annexes ?? []);
-      setAnnexSurface(draft.annexSurface ?? "");
-      setClutter(draft.clutter ?? "normal");
-      setSanitation(draft.sanitation ?? "normal");
-      setManualAccess(draft.manualAccess ?? "facile");
-      setNotes(draft.notes ?? "");
-      setPostalCode(draft.postalCode ?? "");
-      setCity(draft.city ?? "");
-      setAddress(draft.address ?? "");
-      setPhone(draft.phone ?? "");
-      setFullName(draft.fullName ?? "");
-      setDesiredDate(draft.desiredDate ?? "");
-      setResult(draft.result ?? null);
-    } catch {
-      sessionStorage.removeItem(DRAFT_KEY);
-    }
-    // Restauration du brouillon au premier affichage uniquement.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  // Compte, créé au moment d'envoyer la demande
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authMode, setAuthMode] = useState<"signup" | "signin">("signup");
+  const [awaitingEmail, setAwaitingEmail] = useState<string | null>(null);
+  const [resuming, setResuming] = useState(false);
+  const resumedFor = useRef<string | null>(null);
+
+  const isPhoto = mode === "photo";
+
+  const signature = useMemo(
+    () => [propertyType, accessLevel, ...photos.map((p) => p.length)].join("|"),
+    [propertyType, accessLevel, photos],
+  );
 
   const currentDraft = (): Draft => ({
     mode: mode ?? "photo",
+    step,
     photos,
     propertyType,
     surface,
-    floor,
-    hasElevator,
     accessLevel,
     annexes,
     annexSurface,
@@ -279,905 +287,1153 @@ function EstimationPage() {
     result,
   });
 
+  const applyDraft = (draft: Draft) => {
+    setMode(draft.mode);
+    setStep(draft.step ?? 0);
+    setPhotos(draft.photos ?? []);
+    setPropertyType(draft.propertyType ?? "appartement");
+    setSurface(draft.surface ?? "");
+    setAccessLevel(draft.accessLevel ?? "facile");
+    setAnnexes(draft.annexes ?? []);
+    setAnnexSurface(draft.annexSurface ?? "");
+    setClutter(draft.clutter ?? "normal");
+    setSanitation(draft.sanitation ?? "normal");
+    setManualAccess(draft.manualAccess ?? "facile");
+    setNotes(draft.notes ?? "");
+    setPostalCode(draft.postalCode ?? "");
+    setCity(draft.city ?? "");
+    setAddress(draft.address ?? "");
+    setPhone(draft.phone ?? "");
+    setFullName(draft.fullName ?? "");
+    setDesiredDate(draft.desiredDate ?? "");
+    setResult(draft.result ?? null);
+    if (draft.result) {
+      setResultSignature(
+        [draft.propertyType, draft.accessLevel, ...(draft.photos ?? []).map((p) => p.length)].join(
+          "|",
+        ),
+      );
+    }
+  };
+
+  // Reprise d'un brouillon (retour après confirmation de l'e-mail, rechargement de la page…)
+  useEffect(() => {
+    const stored = loadDraft();
+    if (stored && !stored.pending) {
+      applyDraft(stored.draft);
+      if (requestedMode && requestedMode !== stored.draft.mode) setMode(requestedMode);
+    } else if (stored?.pending) {
+      applyDraft(stored.draft);
+    }
+    // Restauration au premier affichage uniquement.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sauvegarde automatique du brouillon (sans toucher à une demande déjà en attente d'envoi).
+  useEffect(() => {
+    if (!mode || awaitingEmail || resuming) return;
+    const timer = window.setTimeout(() => {
+      const stored = loadDraft();
+      if (stored?.pending) return;
+      saveDraft(currentDraft(), false);
+    }, 600);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    mode,
+    step,
+    photos,
+    propertyType,
+    surface,
+    accessLevel,
+    annexes,
+    annexSurface,
+    clutter,
+    sanitation,
+    manualAccess,
+    notes,
+    postalCode,
+    city,
+    address,
+    phone,
+    fullName,
+    desiredDate,
+    result,
+    awaitingEmail,
+    resuming,
+  ]);
+
+  useEffect(() => {
+    topRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }, [step, awaitingEmail]);
+
   const surfaceNumber = Number.parseInt(surface, 10);
-  const annexSurfaceNumber = Number.parseInt(annexSurface, 10);
-  const manualEstimate = useMemo(() => {
-    if (!Number.isFinite(surfaceNumber) || surfaceNumber <= 0) return null;
-    return estimateManualPrice({
-      surfaceM2: surfaceNumber,
-      annexSurfaceM2:
-        annexes.length && Number.isFinite(annexSurfaceNumber) ? annexSurfaceNumber : 0,
-      clutter,
-      sanitation,
-      access: manualAccess,
-    });
-  }, [surfaceNumber, annexSurfaceNumber, annexes.length, clutter, sanitation, manualAccess]);
+  const manualEstimate = useMemo(
+    () => manualEstimateFor({ surface, annexes, annexSurface, clutter, sanitation, manualAccess }),
+    [surface, annexes, annexSurface, clutter, sanitation, manualAccess],
+  );
 
   const chooseMode = (next: Mode) => {
     setMode(next);
+    setStep(0);
     setResult(null);
+    setResultSignature("");
   };
 
-  const handleFiles = async (files: FileList | null) => {
-    if (!files?.length) return;
-    const remaining = 8 - photos.length;
-    const selected = Array.from(files).slice(0, Math.max(0, remaining));
+  const handleFiles = async (files: FileList | File[] | null) => {
+    if (!files || !files.length) return;
+    const remaining = MAX_PHOTOS - photos.length;
+    const selected = Array.from(files)
+      .filter((file) => file.type.startsWith("image/"))
+      .slice(0, Math.max(0, remaining));
+    if (!selected.length) {
+      toast.error("Ajoutez des photos (JPG, PNG…)");
+      return;
+    }
     try {
       const urls = await Promise.all(selected.map((file) => fileToDataUrl(file)));
-      setPhotos((prev) => [...prev, ...urls]);
+      setPhotos((prev) => [...prev, ...urls].slice(0, MAX_PHOTOS));
     } catch {
       toast.error("Une photo n'a pas pu être lue");
     }
   };
 
-  const runEstimate = async () => {
-    if (photos.length === 0) {
-      toast.error("Ajoutez au moins une photo", {
-        description: "L'estimation IA se base sur vos photos.",
-      });
-      return;
-    }
+  const runEstimate = async (): Promise<boolean> => {
     setAnalyzing(true);
     try {
       const estimation = await estimate({
-        data: isPhoto
-          ? {
-              images: photos,
-              propertyType: PROPERTY_LABELS[propertyType],
-              floor: ACCESS_PRICING[accessLevel].floor,
-              hasElevator: ACCESS_PRICING[accessLevel].hasElevator,
-              hardAccess: ACCESS_PRICING[accessLevel].hardAccess,
-            }
-          : {
-              propertyType: PROPERTY_LABELS[propertyType],
-              ...(Number.isFinite(Number.parseInt(surface, 10)) && Number.parseInt(surface, 10) > 0
-                ? { surfaceM2: Number.parseInt(surface, 10) }
-                : {}),
-              floor: Number.parseInt(floor, 10) || 0,
-              hasElevator,
-              notes,
-              images: photos,
-            },
+        data: {
+          images: photos,
+          propertyType: PROPERTY_LABELS[propertyType],
+          floor: ACCESS_PRICING[accessLevel].floor,
+          hasElevator: ACCESS_PRICING[accessLevel].hasElevator,
+          hardAccess: ACCESS_PRICING[accessLevel].hardAccess,
+        },
       });
       setResult(estimation);
-      toast.success("Estimation prête");
+      setResultSignature(signature);
+      return true;
     } catch (error) {
       toast.error("Estimation impossible", {
         description: error instanceof Error ? error.message : "Réessayez dans un instant.",
       });
+      return false;
     } finally {
       setAnalyzing(false);
     }
   };
 
-  const publish = async () => {
-    if (mode === "photo" && !result) return;
-    if (mode === "manuel") {
+  const next = async () => {
+    if (step === 0) {
       if (photos.length === 0) {
         toast.error("Ajoutez au moins une photo", {
-          description: "Les photos permettent aux pros de chiffrer précisément.",
+          description: isPhoto
+            ? "L'estimation IA se base sur vos photos."
+            : "Les photos permettent aux pros de chiffrer précisément.",
         });
         return;
       }
-      const surfaceCheck = Number.parseInt(surface, 10);
-      if (!Number.isFinite(surfaceCheck) || surfaceCheck <= 0) {
+      setStep(1);
+      return;
+    }
+    if (step === 1) {
+      if (!isPhoto && !(Number.isFinite(surfaceNumber) && surfaceNumber > 0)) {
         toast.error("Indiquez la surface du logement en m²");
         return;
       }
+      if (isPhoto && (!result || resultSignature !== signature)) {
+        const ok = await runEstimate();
+        if (!ok) return;
+      }
+      setStep(2);
+      return;
     }
+    if (step === 2) setStep(3);
+  };
 
+  const back = () => setStep((s) => Math.max(0, s - 1));
+
+  const finish = (quoteSent: boolean) => {
+    clearDraft();
+    if (quoteSent) toast.success("Demande envoyée aux pros de votre secteur !");
+    void navigate({ to: "/compte" });
+  };
+
+  const sendDraft = async (draft: Draft, account: { id: string; email?: string | undefined }) => {
+    await publishQuoteDraft(draft, account);
+    finish(true);
+  };
+
+  // Une demande en attente part toute seule dès que le compte est confirmé (même onglet ou autre onglet).
+  useEffect(() => {
+    const userId = user?.id;
+    if (!userId || resumedFor.current === userId) return;
+    const stored = loadDraft();
+    if (!stored?.pending) return;
+    resumedFor.current = userId;
+    void (async () => {
+      setResuming(true);
+      const draft = await takePendingDraft();
+      if (!draft) {
+        // un autre onglet s'en occupe déjà
+        finish(false);
+        return;
+      }
+      if (draft.photos.length === 0) {
+        applyDraft(draft);
+        setStep(0);
+        setResuming(false);
+        toast.info("Votre compte est prêt", {
+          description: "Ajoutez de nouveau vos photos pour envoyer la demande.",
+        });
+        return;
+      }
+      try {
+        await sendDraft(draft, { id: userId, email: user?.email });
+      } catch (error) {
+        applyDraft(draft);
+        setStep(3);
+        setResuming(false);
+        toast.error("Envoi impossible", {
+          description: error instanceof Error ? error.message : "Réessayez dans un instant.",
+        });
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.id]);
+
+  const submit = async () => {
     if (!postalCode.trim()) {
       toast.error("Indiquez votre code postal");
       return;
     }
-    const { data: sessionData } = await supabase.auth.getSession();
-    const session = sessionData.session;
-    if (!session) {
-      sessionStorage.setItem(DRAFT_KEY, JSON.stringify(currentDraft()));
-      toast.info("Créez votre compte pour envoyer la demande aux pros de votre secteur.");
-      navigate({
-        to: "/auth",
-        search: { mode: "signup", role: "client", redirect: "/estimation" },
-      });
+    if (!termsAccepted) {
+      toast.error("Acceptez les conditions pour envoyer la demande");
       return;
     }
+    if (!user) {
+      if (!/^\S+@\S+\.\S+$/.test(email.trim())) {
+        toast.error("Indiquez une adresse e-mail valide");
+        return;
+      }
+      if (password.length < 6) {
+        toast.error("Choisissez un mot de passe", { description: "6 caractères minimum." });
+        return;
+      }
+    }
 
-    setPublishing(true);
+    setSubmitting(true);
     try {
-      const surfaceValue = Number.parseInt(surface, 10);
-      const manualAccessOption =
-        MANUAL_ACCESS_OPTIONS.find((o) => o.key === manualAccess) ?? MANUAL_ACCESS_OPTIONS[0];
-      if (!manualAccessOption) throw new Error("Accès non renseigné");
-      const annexSurfaceValue = Number.parseInt(annexSurface, 10);
-      const manualSummary = [
-        `Encombrement : ${CLUTTER_OPTIONS.find((o) => o.key === clutter)?.label}`,
-        `Salubrité : ${SANITATION_OPTIONS.find((o) => o.key === sanitation)?.label}`,
-        `Accès : ${manualAccessOption.label} (${manualAccessOption.hint})`,
-        annexes.length
-          ? `Annexes : ${annexes
-              .map((key) => ANNEX_OPTIONS.find((o) => o.key === key)?.label)
-              .join(", ")}${
-              Number.isFinite(annexSurfaceValue) && annexSurfaceValue > 0
-                ? ` — ${annexSurfaceValue} m²`
-                : ""
-            }`
-          : null,
-        manualEstimate
-          ? `Estimation Débarras France : ${manualEstimate.volumeM3} m³ · ${euro(
-              manualEstimate.priceMin,
-            )} – ${euro(manualEstimate.priceMax)}`
-          : null,
-        notes.trim() ? `Précisions : ${notes.trim()}` : null,
-      ]
-        .filter(Boolean)
-        .join("\n");
-      const { data: quote, error } = await supabase
-        .from("quotes")
-        .insert({
-          client_id: session.user.id,
-          property_type: PROPERTY_LABELS[propertyType],
-          surface_m2:
-            !isPhoto && Number.isFinite(surfaceValue) && surfaceValue > 0 ? surfaceValue : null,
-          floor: isPhoto ? ACCESS_PRICING[accessLevel].floor : manualAccessOption.floor,
-          has_elevator: isPhoto
-            ? ACCESS_PRICING[accessLevel].hasElevator
-            : manualAccessOption.hasElevator,
-          postal_code: postalCode.trim(),
-          city: city.trim() || null,
-          desired_date: desiredDate || null,
-          notes: isPhoto
-            ? `Accès : ${ACCESS_OPTIONS.find((o) => o.key === accessLevel)?.label ?? accessLevel}`
-            : manualSummary,
-          volume_m3: isPhoto
-            ? (result?.analysis.volumeM3 ?? null)
-            : (manualEstimate?.volumeM3 ?? null),
-          price_min: isPhoto
-            ? (result?.price.priceMin ?? null)
-            : (manualEstimate?.priceMin ?? null),
-          price_max: isPhoto
-            ? (result?.price.priceMax ?? null)
-            : (manualEstimate?.priceMax ?? null),
-          ai_analysis: result ? JSON.parse(JSON.stringify(result)) : null,
-          status: "draft",
-        })
-        .select("id")
-        .single();
-      if (error || !quote) throw error ?? new Error("Création impossible");
+      let account: { id: string; email?: string | undefined } | null = user
+        ? { id: user.id, email: user.email }
+        : null;
 
-      const contactResult = await supabase.from("quote_contacts").insert({
-        quote_id: quote.id,
-        full_name: fullName || null,
-        phone: phone || null,
-        email: session.user.email ?? null,
-        address: address || null,
-      });
-      if (contactResult.error) throw contactResult.error;
-
-      for (const [index, dataUrl] of photos.entries()) {
-        const path = `${session.user.id}/${quote.id}/${index}.jpg`;
-        const { error: uploadError } = await supabase.storage
-          .from("quote-photos")
-          .upload(path, dataUrlToBlob(dataUrl), { contentType: "image/jpeg", upsert: true });
-        if (uploadError) throw uploadError;
-        const photoResult = await supabase
-          .from("quote_photos")
-          .insert({ quote_id: quote.id, storage_path: path });
-        if (photoResult.error) throw photoResult.error;
+      if (!account) {
+        const cleanEmail = email.trim();
+        if (authMode === "signin") {
+          const { data, error } = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password,
+          });
+          if (error || !data.user) {
+            toast.error("Connexion impossible", {
+              description: error?.message ?? "Vérifiez votre e-mail et votre mot de passe.",
+            });
+            return;
+          }
+          account = { id: data.user.id, email: data.user.email };
+        } else {
+          const { data, error } = await supabase.auth.signUp({
+            email: cleanEmail,
+            password,
+            options: {
+              emailRedirectTo: `${window.location.origin}/estimation`,
+              data: { full_name: fullName, role: "client" },
+            },
+          });
+          if (error) {
+            toast.error("Création du compte impossible", { description: error.message });
+            return;
+          }
+          if (data.user && data.user.identities?.length === 0) {
+            // Un compte existe déjà avec cet e-mail : on tente de s'y connecter avec le mot de passe saisi.
+            const signedIn = await supabase.auth.signInWithPassword({
+              email: cleanEmail,
+              password,
+            });
+            if (signedIn.error || !signedIn.data.user) {
+              setAuthMode("signin");
+              toast.error("Un compte existe déjà avec cet e-mail", {
+                description:
+                  "Saisissez votre mot de passe pour vous connecter et envoyer la demande.",
+              });
+              return;
+            }
+            account = { id: signedIn.data.user.id, email: signedIn.data.user.email };
+          } else if (data.session && data.user) {
+            account = { id: data.user.id, email: data.user.email };
+          } else {
+            // E-mail à confirmer : la demande est gardée et part dès la confirmation.
+            const { photosKept } = saveDraft(currentDraft(), true);
+            if (!photosKept) {
+              toast.info("Vos photos seront à ajouter de nouveau après la confirmation.");
+            }
+            setAwaitingEmail(cleanEmail);
+            return;
+          }
+        }
       }
 
-      const publication = await supabase
-        .from("quotes")
-        .update({ status: "published" })
-        .eq("id", quote.id);
-      if (publication.error) throw publication.error;
-
-      sessionStorage.removeItem(DRAFT_KEY);
-      toast.success("Demande envoyée aux pros de votre secteur !");
-      navigate({ to: "/compte" });
+      await sendDraft(currentDraft(), account);
     } catch (error) {
       toast.error("Envoi impossible", {
         description: error instanceof Error ? error.message : "Réessayez dans un instant.",
       });
     } finally {
-      setPublishing(false);
+      setSubmitting(false);
     }
   };
 
-  if (!mode) {
-    return <ModeChoice onChoose={chooseMode} />;
-  }
+  const signInWithGoogle = async () => {
+    if (!postalCode.trim() || !termsAccepted) {
+      toast.error("Indiquez votre code postal et acceptez les conditions d'abord");
+      return;
+    }
+    saveDraft(currentDraft(), true);
+    const outcome = await lovable.auth.signInWithOAuth("google", {
+      redirect_uri: window.location.origin,
+    });
+    if (outcome.error) {
+      toast.error("Connexion Google impossible");
+      return;
+    }
+  };
 
-  const isPhoto = mode === "photo";
+  const resend = async () => {
+    if (!awaitingEmail) return;
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: awaitingEmail,
+      options: { emailRedirectTo: `${window.location.origin}/estimation` },
+    });
+    if (error) toast.error("Renvoi impossible", { description: error.message });
+    else toast.success("E-mail renvoyé");
+  };
+
+  if (!mode) return <ModeChoice onChoose={chooseMode} />;
+
+  const titles: Record<number, { title: string; text: string }> = {
+    0: {
+      title: "Vos photos",
+      text: isPhoto
+        ? "Notre IA calcule le volume à partir de vos photos. Jusqu'à 8 photos."
+        : "Elles aident les pros à chiffrer précisément. Jusqu'à 8 photos.",
+    },
+    1: {
+      title: "Votre logement",
+      text: isPhoto
+        ? "Deux infos qui ajustent le prix."
+        : "Quelques questions pour que les pros chiffrent au plus juste.",
+    },
+    2: {
+      title: isPhoto ? "Votre estimation" : "Votre prix indicatif",
+      text: isPhoto
+        ? "Calculée à partir de vos photos."
+        : "Calculé à partir de vos réponses, avant même la réponse des pros.",
+    },
+    3: {
+      title: "Envoyer ma demande",
+      text: "Dernière étape : où intervenir, et où recevoir les propositions.",
+    },
+  };
+  const heading = titles[step] ?? titles[0]!;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-12">
-      <div className="flex flex-wrap items-center gap-3">
-        <Badge variant={isPhoto ? "default" : "secondary"}>
-          {isPhoto ? "Estimation IA par photos" : "Devis classique"}
-        </Badge>
-        <button
-          type="button"
-          onClick={() => chooseMode(isPhoto ? "manuel" : "photo")}
-          className="text-sm font-medium text-brand underline-offset-4 hover:underline"
-        >
-          {isPhoto ? "Passer au devis classique" : "Passer à l'estimation IA par photos"}
-        </button>
-      </div>
+    <div className="bg-[#F2FAF4] pb-20 pt-6 sm:pt-10">
+      <div className="mx-auto w-full max-w-[760px] px-4 sm:px-6">
+        <div ref={topRef} className="scroll-mt-24" />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Link
+            to="/"
+            className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+          >
+            <ArrowLeft className="size-4" aria-hidden="true" /> Accueil
+          </Link>
+          <button
+            type="button"
+            onClick={() => chooseMode(isPhoto ? "manuel" : "photo")}
+            className="text-sm font-semibold text-primary hover:underline"
+          >
+            {isPhoto ? "Passer au devis classique" : "Passer au devis rapide par IA"}
+          </button>
+        </div>
 
-      <h1 className="mt-4 text-3xl font-extrabold tracking-tight sm:text-4xl lg:text-5xl">
-        {isPhoto ? "Estimez votre débarras en photos" : "Décrivez votre débarras"}
-      </h1>
-      <p className="mt-3 max-w-2xl text-muted-foreground">
-        {isPhoto
-          ? "Ajoutez vos photos, notre IA calcule le volume et le prix. Gratuit et sans engagement."
-          : "Renseignez la surface et le contenu à évacuer : les pros de votre secteur vous répondent avec leur prix."}
-      </p>
+        {awaitingEmail ? (
+          <AwaitingEmail
+            email={awaitingEmail}
+            onResend={resend}
+            onChange={() => setAwaitingEmail(null)}
+          />
+        ) : resuming ? (
+          <div className="mt-6 rounded-[28px] bg-white p-10 text-center shadow-[0_22px_50px_-30px_rgba(12,61,34,0.4)]">
+            <Loader2 className="mx-auto size-8 animate-spin text-primary" aria-hidden="true" />
+            <h1 className="mt-4 text-2xl font-black text-brand-ink">Envoi de votre demande…</h1>
+            <p className="mt-2 text-muted-foreground">
+              Votre compte est confirmé, votre demande part aux pros de votre secteur.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="mt-6">
+              <Stepper step={step} onGo={setStep} />
+            </div>
 
-      <div className="mt-10 grid gap-8 lg:grid-cols-[1.1fr_0.9fr]">
-        <div className="space-y-8">
-          {
-            <section className="rounded-3xl border border-border bg-card p-5 sm:p-7 shadow-[var(--shadow-soft)]">
-              <h2 className="text-lg font-bold">1. Vos photos</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {isPhoto
-                  ? "Jusqu'à 8 photos. Cadrez large pour montrer l'ensemble de la pièce."
-                  : "Jusqu'à 8 photos. Elles aident les pros à chiffrer précisément votre débarras."}
+            <section className="mt-6 rounded-[28px] bg-white p-5 shadow-[0_22px_50px_-30px_rgba(12,61,34,0.4)] sm:p-9">
+              <p className="text-sm font-bold text-primary">
+                {isPhoto ? "Devis rapide par IA" : "Devis classique"} · étape {step + 1} sur{" "}
+                {STEPS.length}
+              </p>
+              <h1 className="mt-1.5 text-[28px] font-black leading-[1.08] tracking-[-0.02em] text-brand-ink sm:text-[34px]">
+                {heading.title}
+              </h1>
+              <p className="mt-2 text-[16px] leading-relaxed text-muted-foreground">
+                {heading.text}
               </p>
 
-              <input
-                ref={fileInput}
-                type="file"
-                accept="image/*"
-                multiple
-                className="hidden"
-                onChange={(event) => {
-                  void handleFiles(event.target.files);
-                  event.target.value = "";
-                }}
-              />
-              <div className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-4">
-                {photos.map((photo, index) => (
-                  <div key={photo.slice(-40) + index} className="group relative">
-                    <img
-                      src={photo}
-                      alt={`Photo du débarras ${index + 1}`}
-                      className="aspect-square w-full rounded-2xl object-cover"
-                    />
-                    <button
-                      type="button"
-                      aria-label="Supprimer la photo"
-                      onClick={() => setPhotos((prev) => prev.filter((_, i) => i !== index))}
-                      className="absolute right-1.5 top-1.5 rounded-full bg-background/90 p-1.5 text-destructive shadow"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
+              <div className="mt-7">
+                {step === 0 && (
+                  <PhotoStep
+                    photos={photos}
+                    dragging={dragging}
+                    setDragging={setDragging}
+                    onFiles={handleFiles}
+                    onRemove={(index) => setPhotos((prev) => prev.filter((_, i) => i !== index))}
+                    inputRef={fileInput}
+                  />
+                )}
+
+                {step === 1 && (
+                  <div className="space-y-8">
+                    <Question title="Type de bien">
+                      <div className="flex flex-wrap gap-2">
+                        {(Object.keys(PROPERTY_LABELS) as PropertyType[]).map((key) => (
+                          <Pill
+                            key={key}
+                            selected={propertyType === key}
+                            onSelect={() => setPropertyType(key)}
+                          >
+                            {PROPERTY_LABELS[key]}
+                          </Pill>
+                        ))}
+                      </div>
+                    </Question>
+
+                    {isPhoto ? (
+                      <Question title="Difficulté d'accès" hint="Étages, ascenseur, stationnement.">
+                        <div className="grid gap-3 sm:grid-cols-3">
+                          {ACCESS_OPTIONS.map((option) => (
+                            <Choice
+                              key={option.key}
+                              selected={accessLevel === option.key}
+                              label={option.label}
+                              hint={option.hint}
+                              onSelect={() => setAccessLevel(option.key)}
+                            />
+                          ))}
+                        </div>
+                      </Question>
+                    ) : (
+                      <>
+                        <Question title="Surface du logement (m²) *">
+                          <Input
+                            id="surface"
+                            inputMode="numeric"
+                            placeholder="Ex : 65"
+                            className={`${inputClass} max-w-[200px]`}
+                            value={surface}
+                            onChange={(e) => setSurface(e.target.value.replace(/[^\d]/g, ""))}
+                          />
+                        </Question>
+
+                        <Question title="Y a-t-il aussi…" hint="Plusieurs choix possibles.">
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {ANNEX_OPTIONS.map((option) => {
+                              const checked = annexes.includes(option.key);
+                              return (
+                                <Choice
+                                  key={option.key}
+                                  multi
+                                  selected={checked}
+                                  label={option.label}
+                                  onSelect={() =>
+                                    setAnnexes((prev) =>
+                                      checked
+                                        ? prev.filter((k) => k !== option.key)
+                                        : [...prev, option.key],
+                                    )
+                                  }
+                                />
+                              );
+                            })}
+                          </div>
+                          {annexes.length > 0 && (
+                            <div className="mt-4">
+                              <Label htmlFor="annex-surface" className="text-sm font-semibold">
+                                Surface totale de ces espaces (m²)
+                              </Label>
+                              <Input
+                                id="annex-surface"
+                                inputMode="numeric"
+                                placeholder="0"
+                                className={`${inputClass} mt-2 max-w-[200px]`}
+                                value={annexSurface}
+                                onChange={(e) =>
+                                  setAnnexSurface(e.target.value.replace(/[^\d]/g, ""))
+                                }
+                              />
+                            </div>
+                          )}
+                        </Question>
+
+                        <Question title="Taux d'encombrement">
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            {CLUTTER_OPTIONS.map((option) => (
+                              <Choice
+                                key={option.key}
+                                selected={clutter === option.key}
+                                label={option.label}
+                                onSelect={() => setClutter(option.key)}
+                              />
+                            ))}
+                          </div>
+                        </Question>
+
+                        <Question title="État de salubrité">
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {SANITATION_OPTIONS.map((option) => (
+                              <Choice
+                                key={option.key}
+                                selected={sanitation === option.key}
+                                label={option.label}
+                                hint={option.hint}
+                                onSelect={() => setSanitation(option.key)}
+                              />
+                            ))}
+                          </div>
+                        </Question>
+
+                        <Question title="Accessibilité de l'habitation">
+                          <div className="grid gap-3 sm:grid-cols-2">
+                            {MANUAL_ACCESS_OPTIONS.map((option) => (
+                              <Choice
+                                key={option.key}
+                                selected={manualAccess === option.key}
+                                label={option.label}
+                                hint={option.hint}
+                                onSelect={() => setManualAccess(option.key)}
+                              />
+                            ))}
+                          </div>
+                        </Question>
+
+                        <Question title="Précisions (facultatif)">
+                          <Textarea
+                            id="notes"
+                            rows={4}
+                            className="rounded-xl text-base"
+                            placeholder="Ex : cave pleine de cartons, un canapé et un vieux frigo, accès par une cour."
+                            value={notes}
+                            onChange={(e) => setNotes(e.target.value)}
+                          />
+                        </Question>
+                      </>
+                    )}
                   </div>
-                ))}
-                {photos.length < 8 && (
+                )}
+
+                {step === 2 && (
+                  <PriceStep
+                    isPhoto={isPhoto}
+                    result={result}
+                    manualEstimate={manualEstimate}
+                    photoCount={photos.length}
+                  />
+                )}
+
+                {step === 3 && (
+                  <div className="space-y-9">
+                    <fieldset>
+                      <legend className="text-[19px] font-extrabold text-brand-ink">
+                        Où et quand ?
+                      </legend>
+                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <div className="grid gap-2">
+                          <Label htmlFor="postal" className={labelClass}>
+                            Code postal *
+                          </Label>
+                          <Input
+                            id="postal"
+                            inputMode="numeric"
+                            autoComplete="postal-code"
+                            placeholder="16000"
+                            className={inputClass}
+                            value={postalCode}
+                            onChange={(e) => setPostalCode(e.target.value)}
+                          />
+                        </div>
+                        <div className="grid gap-2">
+                          <Label htmlFor="city" className={labelClass}>
+                            Ville
+                          </Label>
+                          <Input
+                            id="city"
+                            autoComplete="address-level2"
+                            className={inputClass}
+                            value={city}
+                            onChange={(e) => setCity(e.target.value)}
+                          />
+                        </div>
+                        <div className="grid gap-2 sm:col-span-2">
+                          <Label htmlFor="address" className={labelClass}>
+                            Adresse{" "}
+                            <span className="font-normal text-muted-foreground">
+                              (visible seulement du pro que vous retenez)
+                            </span>
+                          </Label>
+                          <Input
+                            id="address"
+                            autoComplete="street-address"
+                            className={inputClass}
+                            value={address}
+                            onChange={(e) => setAddress(e.target.value)}
+                          />
+                        </div>
+                        <div className="grid gap-2 sm:col-span-2">
+                          <Label htmlFor="date" className={labelClass}>
+                            Date souhaitée{" "}
+                            <span className="font-normal text-muted-foreground">(facultatif)</span>
+                          </Label>
+                          <Input
+                            id="date"
+                            type="date"
+                            className={`${inputClass} sm:max-w-[240px]`}
+                            value={desiredDate}
+                            onChange={(e) => setDesiredDate(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </fieldset>
+
+                    <fieldset>
+                      <legend className="text-[19px] font-extrabold text-brand-ink">
+                        Vos coordonnées
+                      </legend>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        Transmises uniquement au pro dont vous acceptez la proposition.
+                      </p>
+                      <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                        <div className="grid gap-2">
+                          <Label htmlFor="fullname" className={labelClass}>
+                            Nom
+                          </Label>
+                          <Input
+                            id="fullname"
+                            autoComplete="name"
+                            className={inputClass}
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                          />
+                        </div>
+                        <div className="grid gap-2">
+                          <Label htmlFor="phone" className={labelClass}>
+                            Téléphone
+                          </Label>
+                          <Input
+                            id="phone"
+                            type="tel"
+                            autoComplete="tel"
+                            className={inputClass}
+                            value={phone}
+                            onChange={(e) => setPhone(e.target.value)}
+                          />
+                        </div>
+                      </div>
+                    </fieldset>
+
+                    {user ? (
+                      <div className="flex items-center gap-3 rounded-2xl bg-brand-soft p-4 text-[15px] text-brand-ink">
+                        <Mail className="size-5 shrink-0 text-primary" aria-hidden="true" />
+                        <span>
+                          Les propositions arriveront dans votre espace client ({user.email}).
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="rounded-2xl border-2 border-brand-ink/10 bg-[#F7FCF8] p-5">
+                        <h2 className="text-[19px] font-extrabold text-brand-ink">
+                          {authMode === "signup"
+                            ? "Où recevoir les propositions ?"
+                            : "Connectez-vous pour envoyer"}
+                        </h2>
+                        <p className="text-sm text-muted-foreground">
+                          {authMode === "signup"
+                            ? "Votre compte se crée en même temps que l'envoi : rien d'autre à remplir, vous suivez vos propositions depuis votre espace."
+                            : "Utilisez le compte que vous avez déjà : la demande sera rattachée à votre espace."}
+                        </p>
+                        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                          <div className="grid gap-2">
+                            <Label htmlFor="account-email" className={labelClass}>
+                              E-mail *
+                            </Label>
+                            <Input
+                              id="account-email"
+                              type="email"
+                              autoComplete="email"
+                              className={inputClass}
+                              value={email}
+                              onChange={(e) => setEmail(e.target.value)}
+                            />
+                          </div>
+                          <div className="grid gap-2">
+                            <Label htmlFor="account-password" className={labelClass}>
+                              Mot de passe *
+                            </Label>
+                            <Input
+                              id="account-password"
+                              type="password"
+                              autoComplete={
+                                authMode === "signup" ? "new-password" : "current-password"
+                              }
+                              placeholder="6 caractères minimum"
+                              className={inputClass}
+                              value={password}
+                              onChange={(e) => setPassword(e.target.value)}
+                            />
+                          </div>
+                        </div>
+                        <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
+                          <button
+                            type="button"
+                            onClick={() => setAuthMode(authMode === "signup" ? "signin" : "signup")}
+                            className="font-bold text-primary hover:underline"
+                          >
+                            {authMode === "signup"
+                              ? "J'ai déjà un compte"
+                              : "Créer un compte à la place"}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void signInWithGoogle()}
+                            className="font-bold text-primary hover:underline"
+                          >
+                            Continuer avec Google
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
+                    <label className="flex cursor-pointer items-start gap-3 rounded-2xl border-2 border-border p-4 text-[15px] leading-snug">
+                      <input
+                        id="terms"
+                        type="checkbox"
+                        checked={termsAccepted}
+                        onChange={(e) => setTermsAccepted(e.target.checked)}
+                        className="mt-0.5 size-5 shrink-0 accent-primary"
+                      />
+                      <span>
+                        J'accepte les{" "}
+                        <Link
+                          to="/conditions-generales"
+                          className="font-bold text-primary underline"
+                        >
+                          conditions générales
+                        </Link>{" "}
+                        et la{" "}
+                        <Link to="/confidentialite" className="font-bold text-primary underline">
+                          politique de confidentialité
+                        </Link>
+                        , et je confirme avoir le droit de faire débarrasser ce lieu.
+                      </span>
+                    </label>
+                  </div>
+                )}
+              </div>
+
+              <div className="sticky bottom-0 -mx-5 mt-9 flex items-center justify-between gap-3 border-t border-border bg-white/95 px-5 py-4 backdrop-blur sm:-mx-9 sm:rounded-b-[28px] sm:px-9">
+                {step > 0 ? (
+                  <button type="button" onClick={back} className={`${btnOutline} px-5`}>
+                    <ArrowLeft className="size-4" aria-hidden="true" /> Retour
+                  </button>
+                ) : (
+                  <span />
+                )}
+                {step < 3 ? (
                   <button
                     type="button"
-                    onClick={() => fileInput.current?.click()}
-                    className="flex aspect-square w-full flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-border text-xs text-muted-foreground transition-colors hover:border-primary hover:text-brand"
+                    onClick={() => void next()}
+                    disabled={analyzing}
+                    className={`${btnPrimary} whitespace-nowrap px-6 sm:px-7`}
                   >
-                    <Camera className="size-5" />
-                    Ajouter
+                    {analyzing ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Analyse de
+                        vos photos…
+                      </>
+                    ) : step === 1 ? (
+                      <>
+                        {isPhoto ? "Voir mon prix" : "Calculer mon prix"}{" "}
+                        <Sparkles className="size-4" aria-hidden="true" />
+                      </>
+                    ) : step === 2 ? (
+                      <>
+                        Continuer <ArrowRight className="size-4" aria-hidden="true" />
+                      </>
+                    ) : (
+                      <>
+                        Continuer <ArrowRight className="size-4" aria-hidden="true" />
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void submit()}
+                    disabled={submitting}
+                    className={`${btnPrimary} whitespace-nowrap px-6 sm:px-7`}
+                  >
+                    {submitting ? (
+                      <>
+                        <Loader2 className="size-4 animate-spin" aria-hidden="true" /> Envoi…
+                      </>
+                    ) : (
+                      <>
+                        {user ? "Envoyer aux pros" : "Envoyer ma demande"}{" "}
+                        <ArrowRight className="size-4" aria-hidden="true" />
+                      </>
+                    )}
                   </button>
                 )}
               </div>
             </section>
-          }
 
-          {!isPhoto && (
-            <section className="rounded-3xl border border-border bg-card p-5 sm:p-7 shadow-[var(--shadow-soft)]">
-              <h2 className="text-lg font-bold">2. Votre logement en détail</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Cinq questions rapides pour que les pros chiffrent au plus juste.
-              </p>
-
-              <div className="mt-6 space-y-8">
-                <div className="grid gap-2">
-                  <Label>Type de bien</Label>
-                  <div className="flex flex-wrap gap-2">
-                    {(Object.keys(PROPERTY_LABELS) as PropertyType[]).map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setPropertyType(key)}
-                        className={`rounded-full border px-4 py-2 text-sm transition-colors ${
-                          propertyType === key
-                            ? "border-primary bg-brand-soft text-brand-ink"
-                            : "border-border hover:bg-secondary"
-                        }`}
-                      >
-                        {PROPERTY_LABELS[key]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid gap-2">
-                  <Label htmlFor="surface" className="text-base font-semibold">
-                    Quelle est la surface du logement en m² ? *
-                  </Label>
-                  <Input
-                    id="surface"
-                    inputMode="numeric"
-                    placeholder="Entrez la surface"
-                    className="max-w-xs"
-                    value={surface}
-                    onChange={(e) => setSurface(e.target.value)}
-                  />
-                </div>
-
-                <div className="grid gap-3">
-                  <Label className="text-base font-semibold">
-                    Le logement dispose-t-il des éléments suivants ?
-                  </Label>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {ANNEX_OPTIONS.map((option) => {
-                      const checked = annexes.includes(option.key);
-                      return (
-                        <button
-                          key={option.key}
-                          type="button"
-                          onClick={() =>
-                            setAnnexes((prev) =>
-                              checked
-                                ? prev.filter((k) => k !== option.key)
-                                : [...prev, option.key],
-                            )
-                          }
-                          className={`flex items-center gap-3 rounded-2xl border px-4 py-3 text-left text-sm transition-colors ${
-                            checked
-                              ? "border-primary bg-brand-soft text-brand-ink"
-                              : "border-border hover:bg-secondary"
-                          }`}
-                        >
-                          <span
-                            className={`flex size-5 shrink-0 items-center justify-center rounded-md border ${
-                              checked
-                                ? "border-primary bg-primary text-primary-foreground"
-                                : "border-border"
-                            }`}
-                          >
-                            {checked && <Check className="size-3.5" />}
-                          </span>
-                          {option.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {annexes.length > 0 && (
-                    <div className="grid gap-2 pt-1">
-                      <Label htmlFor="annex-surface">
-                        Si oui, surface totale de ces espaces (m²)
-                      </Label>
-                      <Input
-                        id="annex-surface"
-                        inputMode="numeric"
-                        placeholder="0"
-                        className="max-w-xs"
-                        value={annexSurface}
-                        onChange={(e) => setAnnexSurface(e.target.value)}
-                      />
-                    </div>
-                  )}
-                </div>
-
-                <div className="grid gap-3">
-                  <Label className="text-base font-semibold">
-                    Quel est le taux d'encombrement du logement ?
-                  </Label>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    {CLUTTER_OPTIONS.map((option) => (
-                      <OptionCard
-                        key={option.key}
-                        selected={clutter === option.key}
-                        label={option.label}
-                        onSelect={() => setClutter(option.key)}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid gap-3">
-                  <Label className="text-base font-semibold">
-                    Dans quel état de salubrité est votre logement ?
-                  </Label>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {SANITATION_OPTIONS.map((option) => (
-                      <OptionCard
-                        key={option.key}
-                        selected={sanitation === option.key}
-                        label={option.label}
-                        hint={option.hint}
-                        onSelect={() => setSanitation(option.key)}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid gap-3">
-                  <Label className="text-base font-semibold">
-                    Comment est l'accessibilité à l'habitation ?
-                  </Label>
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    {MANUAL_ACCESS_OPTIONS.map((option) => (
-                      <OptionCard
-                        key={option.key}
-                        selected={manualAccess === option.key}
-                        label={option.label}
-                        hint={option.hint}
-                        onSelect={() => setManualAccess(option.key)}
-                      />
-                    ))}
-                  </div>
-                </div>
-
-                <div className="grid gap-2">
-                  <Label htmlFor="notes" className="text-base font-semibold">
-                    Précisions sur ce qu'il y a à débarrasser
-                  </Label>
-                  <Textarea
-                    id="notes"
-                    rows={5}
-                    placeholder="Ex : cave pleine de cartons, un canapé et un vieux frigo, accès par une cour."
-                    value={notes}
-                    onChange={(e) => setNotes(e.target.value)}
-                  />
-                </div>
-              </div>
-            </section>
-          )}
-
-          {isPhoto && (
-            <section className="rounded-3xl border border-border bg-card p-5 sm:p-7 shadow-[var(--shadow-soft)]">
-              <h2 className="text-lg font-bold">2. Type de logement et accès</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Deux infos seulement : elles ajustent le prix final.
-              </p>
-              <div className="mt-5 grid gap-5">
-                <div className="grid gap-2">
-                  <Label>Type d'habitation</Label>
-                  <div className="flex flex-wrap gap-2">
-                    {(Object.keys(PROPERTY_LABELS) as PropertyType[]).map((key) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setPropertyType(key)}
-                        className={`rounded-full border px-4 py-2 text-sm transition-colors ${
-                          propertyType === key
-                            ? "border-primary bg-brand-soft text-brand-ink"
-                            : "border-border hover:bg-secondary"
-                        }`}
-                      >
-                        {PROPERTY_LABELS[key]}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-                <div className="grid gap-2">
-                  <Label>Difficulté d'accès</Label>
-                  <div className="grid gap-3 sm:grid-cols-3">
-                    {ACCESS_OPTIONS.map((option) => (
-                      <button
-                        key={option.key}
-                        type="button"
-                        onClick={() => setAccessLevel(option.key)}
-                        className={`rounded-2xl border p-4 text-left transition-colors ${
-                          accessLevel === option.key
-                            ? "border-primary bg-brand-soft"
-                            : "border-border hover:bg-secondary"
-                        }`}
-                      >
-                        <span className="block text-sm font-semibold">{option.label}</span>
-                        <span className="mt-1 block text-xs text-muted-foreground">
-                          {option.hint}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {isPhoto && (
-            <section className="rounded-3xl border border-border bg-card p-5 sm:p-7 shadow-[var(--shadow-soft)]">
-              <h2 className="text-lg font-bold">3. Lancer l'estimation IA</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Notre IA analyse vos photos et calcule le volume + la fourchette de prix.
-              </p>
-              <Button size="lg" className="mt-5 w-full" onClick={runEstimate} disabled={analyzing}>
-                {analyzing ? (
-                  <>
-                    <Loader2 className="mr-2 size-4 animate-spin" /> Analyse en cours...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="mr-2 size-4" /> Estimer mon débarras
-                  </>
-                )}
-              </Button>
-            </section>
-          )}
-
-          {!isPhoto && (
-            <section className="rounded-3xl border border-border bg-card p-5 sm:p-7 shadow-[var(--shadow-soft)]">
-              <h2 className="text-lg font-bold">3. Votre estimation immédiate</h2>
-              <p className="mt-1 text-sm text-muted-foreground">
-                Calculée à partir de vos réponses et des prix réellement pratiqués sur le marché du
-                débarras (tarif au m³ dégressif, majorations salubrité et accès).
-              </p>
-
-              {!showManualEstimate ? (
-                <Button
-                  size="lg"
-                  className="mt-5 w-full"
-                  onClick={() => {
-                    if (!manualEstimate) {
-                      toast.error("Indiquez d'abord la surface du logement en m²");
-                      return;
-                    }
-                    setShowManualEstimate(true);
-                  }}
-                >
-                  <Sparkles className="mr-2 size-4" /> Calculer mon prix
-                </Button>
-              ) : manualEstimate ? (
-                <div className="mt-5 space-y-4">
-                  <div className="rounded-2xl bg-brand-soft/60 p-5">
-                    <p className="text-sm text-muted-foreground">Prix estimé du débarras</p>
-                    <p className="text-2xl font-extrabold sm:text-3xl text-brand">
-                      {euro(manualEstimate.priceMin)} – {euro(manualEstimate.priceMax)}
-                    </p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Volume estimé : {manualEstimate.volumeM3} m³ · {manualEstimate.pricePerM3}{" "}
-                      €/m³
-                    </p>
-                  </div>
-                  <div className="rounded-2xl bg-secondary/60 p-4 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-muted-foreground">Base volume</span>
-                      <span>{euro(manualEstimate.base)}</span>
-                    </div>
-                    {manualEstimate.surcharges.map((surcharge) => (
-                      <div key={surcharge.label} className="mt-2 flex justify-between">
-                        <span className="text-muted-foreground">{surcharge.label}</span>
-                        <span>+{euro(surcharge.amount)}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Estimation indicative, débarras d'un logement vidé de ses occupants. Les pros de
-                    votre secteur confirment ce prix après avoir vu vos photos.
-                  </p>
-                </div>
-              ) : (
-                <p className="mt-4 text-sm text-muted-foreground">
-                  Renseignez la surface du logement pour obtenir votre prix.
-                </p>
-              )}
-            </section>
-          )}
-
-          <section className="rounded-3xl border border-border bg-card p-5 sm:p-7 shadow-[var(--shadow-soft)]">
-            <h2 className="text-lg font-bold">4. Où et quand ?</h2>
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <div className="grid gap-2">
-                <Label htmlFor="postal">Code postal *</Label>
-                <Input
-                  id="postal"
-                  required
-                  placeholder="75011"
-                  value={postalCode}
-                  onChange={(e) => setPostalCode(e.target.value)}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="city">Ville</Label>
-                <Input id="city" value={city} onChange={(e) => setCity(e.target.value)} />
-              </div>
-              <div className="grid gap-2 sm:col-span-2">
-                <Label htmlFor="address">Adresse (visible seulement du pro retenu)</Label>
-                <Input id="address" value={address} onChange={(e) => setAddress(e.target.value)} />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="fullname">Nom</Label>
-                <Input
-                  id="fullname"
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                />
-              </div>
-              <div className="grid gap-2">
-                <Label htmlFor="phone">Téléphone</Label>
-                <Input id="phone" value={phone} onChange={(e) => setPhone(e.target.value)} />
-              </div>
-              <div className="grid gap-2 sm:col-span-2">
-                <Label htmlFor="date">Date souhaitée</Label>
-                <Input
-                  id="date"
-                  type="date"
-                  value={desiredDate}
-                  onChange={(e) => setDesiredDate(e.target.value)}
-                />
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <aside className="lg:sticky lg:top-24 lg:self-start">
-          <div className="rounded-3xl border border-border bg-card p-5 sm:p-7 shadow-[var(--shadow-soft)]">
-            <h2 className="text-lg font-bold">
-              {isPhoto ? "Votre devis Débarras France" : "Votre demande de devis"}
-            </h2>
-            {!isPhoto ? (
-              <div className="mt-5 space-y-5">
-                {showManualEstimate && manualEstimate && (
-                  <div>
-                    <p className="text-sm text-muted-foreground">Prix estimé</p>
-                    <p className="text-2xl font-extrabold sm:text-3xl text-brand">
-                      {euro(manualEstimate.priceMin)} – {euro(manualEstimate.priceMax)}
-                    </p>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      Volume estimé : {manualEstimate.volumeM3} m³
-                    </p>
-                  </div>
-                )}
-                <p className="text-sm text-muted-foreground">
-                  Vos photos et votre description sont transmises aux professionnels de votre
-                  secteur, qui fixent leur prix. Vous recevez leurs propositions dans votre espace
-                  client.
-                </p>
-
-                <div className="rounded-2xl bg-brand-soft/50 p-4 text-sm">
-                  <p className="font-semibold text-brand-ink">Envie d'un prix tout de suite ?</p>
-                  <p className="mt-1 text-muted-foreground">
-                    L'estimation IA par photos vous donne une fourchette en quelques secondes.
-                  </p>
-                  <Button
-                    variant="secondary"
-                    className="mt-3 w-full"
-                    onClick={() => chooseMode("photo")}
-                  >
-                    <Sparkles className="mr-2 size-4" /> Essayer l'estimation IA
-                  </Button>
-                </div>
-                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-secondary/40 p-3 text-sm leading-snug">
-                  <input
-                    id="terms-manuel"
-                    type="checkbox"
-                    checked={termsAccepted}
-                    onChange={(e) => setTermsAccepted(e.target.checked)}
-                    className="mt-0.5 size-4 shrink-0 accent-primary"
-                  />
-                  <span>
-                    J'accepte les{" "}
-                    <Link
-                      to="/conditions-generales"
-                      className="font-semibold text-primary underline"
-                    >
-                      conditions générales
-                    </Link>{" "}
-                    et la{" "}
-                    <Link to="/confidentialite" className="font-semibold text-primary underline">
-                      politique de confidentialité
-                    </Link>
-                    , et je confirme avoir le droit de faire débarrasser ce lieu.
-                  </span>
-                </label>
-                <Button
-                  size="lg"
-                  className="w-full"
-                  onClick={publish}
-                  disabled={publishing || !termsAccepted}
-                >
-                  {publishing ? "Envoi..." : "Envoyer ma demande aux pros"}
-                </Button>
-                <p className="text-xs text-muted-foreground">
-                  Vos coordonnées ne sont transmises qu'au professionnel dont vous acceptez la
-                  proposition.
-                </p>
-              </div>
-            ) : !result ? (
-              <p className="mt-4 text-sm text-muted-foreground">
-                Lancez l'estimation pour découvrir le volume estimé et la fourchette de prix. Aucune
-                carte bancaire, aucun engagement.
-              </p>
-            ) : (
-              <div className="mt-5 space-y-5">
-                <div>
-                  <p className="text-sm text-muted-foreground">Fourchette estimée</p>
-                  <p className="text-2xl font-extrabold sm:text-3xl text-brand">
-                    {euro(result.price.priceMin)} – {euro(result.price.priceMax)}
-                  </p>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    Volume estimé : {result.analysis.volumeM3} m³ · Confiance{" "}
-                    {result.analysis.confidence}
-                  </p>
-                </div>
-                {result.analysis.categories.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {result.analysis.categories.map((category) => (
-                      <Badge key={category} variant="secondary">
-                        {category}
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-                <div className="rounded-2xl bg-secondary/60 p-4 text-sm">
-                  <div className="flex justify-between">
-                    <span className="text-muted-foreground">Base volume</span>
-                    <span>{euro(result.price.base)}</span>
-                  </div>
-                  {result.price.surcharges.map((surcharge) => (
-                    <div key={surcharge.label} className="mt-2 flex justify-between">
-                      <span className="text-muted-foreground">{surcharge.label}</span>
-                      <span>+{euro(surcharge.amount)}</span>
-                    </div>
-                  ))}
-                </div>
-                <p className="text-sm text-muted-foreground">{result.analysis.summary}</p>
-                <label className="flex cursor-pointer items-start gap-3 rounded-xl border border-border bg-secondary/40 p-3 text-sm leading-snug">
-                  <input
-                    id="terms-photo"
-                    type="checkbox"
-                    checked={termsAccepted}
-                    onChange={(e) => setTermsAccepted(e.target.checked)}
-                    className="mt-0.5 size-4 shrink-0 accent-primary"
-                  />
-                  <span>
-                    J'accepte les{" "}
-                    <Link
-                      to="/conditions-generales"
-                      className="font-semibold text-primary underline"
-                    >
-                      conditions générales
-                    </Link>{" "}
-                    et la{" "}
-                    <Link to="/confidentialite" className="font-semibold text-primary underline">
-                      politique de confidentialité
-                    </Link>
-                    , et je confirme avoir le droit de faire débarrasser ce lieu.
-                  </span>
-                </label>
-                <Button
-                  size="lg"
-                  className="w-full"
-                  onClick={publish}
-                  disabled={publishing || !termsAccepted}
-                >
-                  {publishing ? "Envoi..." : "Envoyer aux pros de mon secteur"}
-                </Button>
-                <p className="text-xs text-muted-foreground">
-                  Vos coordonnées ne sont transmises qu'au professionnel dont vous acceptez la
-                  proposition.
-                </p>
-              </div>
-            )}
-          </div>
-        </aside>
+            <p className="mt-5 flex items-center justify-center gap-2 text-center text-[13px] text-muted-foreground">
+              <Lock className="size-3.5" aria-hidden="true" />
+              Gratuit et sans engagement. Votre adresse n'est visible que du pro que vous retenez.
+            </p>
+          </>
+        )}
       </div>
     </div>
   );
 }
 
-/** Un compte professionnel ne peut pas déposer de demande de devis client. */
-const CHOICE_STEPS: Record<Mode, string[]> = {
-  photo: [
-    "Vos photos, jusqu'à 8",
-    "Votre logement : surface, étage, ascenseur",
-    "Votre estimation, affichée tout de suite",
-    "Où et quand : code postal et date souhaitée",
-  ],
-  manuel: [
-    "Vos photos et la description du bien",
-    "Type de logement et accès",
-    "Où et quand : code postal et date souhaitée",
-  ],
-};
+function PhotoStep({
+  photos,
+  dragging,
+  setDragging,
+  onFiles,
+  onRemove,
+  inputRef,
+}: {
+  photos: string[];
+  dragging: boolean;
+  setDragging: (value: boolean) => void;
+  onFiles: (files: FileList | File[] | null) => Promise<void>;
+  onRemove: (index: number) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
+}) {
+  return (
+    <div>
+      <input
+        ref={inputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        className="hidden"
+        onChange={(event) => {
+          void onFiles(event.target.files);
+          event.target.value = "";
+        }}
+      />
+      {photos.length < MAX_PHOTOS && (
+        <button
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          onDragOver={(event) => {
+            event.preventDefault();
+            setDragging(true);
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(event) => {
+            event.preventDefault();
+            setDragging(false);
+            void onFiles(event.dataTransfer.files);
+          }}
+          className={`flex w-full flex-col items-center justify-center gap-3 rounded-3xl border-2 border-dashed px-6 py-10 text-center transition-colors focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-bright ${
+            dragging
+              ? "border-primary bg-brand-soft"
+              : "border-primary/40 bg-[#F7FCF8] hover:border-primary hover:bg-brand-soft"
+          }`}
+        >
+          <span className="flex size-14 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
+            <ImagePlus className="size-7" aria-hidden="true" />
+          </span>
+          <span className="text-[19px] font-extrabold text-brand-ink">
+            {photos.length ? "Ajouter d'autres photos" : "Ajouter mes photos"}
+          </span>
+          <span className="text-[15px] text-muted-foreground">
+            Touchez pour choisir, ou glissez-les ici · {photos.length}/{MAX_PHOTOS}
+          </span>
+        </button>
+      )}
 
-const CHECKLIST = [
-  "Le code postal du lieu à vider",
-  "L'étage et la présence d'un ascenseur",
-  "La surface approximative en m²",
-  "Cave, grenier ou garage en plus ?",
-  "Les objets lourds : piano, électroménager",
-  "Votre date souhaitée",
-];
+      {photos.length > 0 && (
+        <ul className="mt-5 grid grid-cols-3 gap-3 sm:grid-cols-4">
+          {photos.map((photo, index) => (
+            <li key={`${photo.slice(-30)}-${index}`} className="relative">
+              <img
+                src={photo}
+                alt={`Photo du débarras ${index + 1}`}
+                className="aspect-square w-full rounded-2xl object-cover"
+              />
+              <button
+                type="button"
+                aria-label={`Supprimer la photo ${index + 1}`}
+                onClick={() => onRemove(index)}
+                className="absolute right-1.5 top-1.5 flex size-9 items-center justify-center rounded-full bg-white/95 text-destructive shadow focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-brand-bright"
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <ul className="mt-6 grid gap-2.5 text-[15px] text-[#34433A] sm:grid-cols-3">
+        {[
+          "Cadrez large : toute la pièce",
+          "Une photo par pièce à vider",
+          "N'oubliez pas cave, garage, grenier",
+        ].map((tip) => (
+          <li key={tip} className="flex items-start gap-2.5">
+            <Check
+              className="mt-0.5 size-[18px] shrink-0 text-primary"
+              strokeWidth={3}
+              aria-hidden="true"
+            />
+            {tip}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function PriceStep({
+  isPhoto,
+  result,
+  manualEstimate,
+  photoCount,
+}: {
+  isPhoto: boolean;
+  result: EstimationResult | null;
+  manualEstimate: ReturnType<typeof manualEstimateFor>;
+  photoCount: number;
+}) {
+  const data = isPhoto
+    ? result
+      ? {
+          min: result.price.priceMin,
+          max: result.price.priceMax,
+          volume: result.analysis.volumeM3,
+          base: result.price.base,
+          surcharges: result.price.surcharges,
+          summary: result.analysis.summary,
+          categories: result.analysis.categories,
+        }
+      : null
+    : manualEstimate
+      ? {
+          min: manualEstimate.priceMin,
+          max: manualEstimate.priceMax,
+          volume: manualEstimate.volumeM3,
+          base: manualEstimate.base,
+          surcharges: manualEstimate.surcharges,
+          summary: "",
+          categories: [] as string[],
+        }
+      : null;
+
+  if (!data) {
+    return (
+      <p className="rounded-2xl bg-secondary p-5 text-muted-foreground">
+        Revenez à l'étape précédente pour renseigner votre logement.
+      </p>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div className="rounded-3xl bg-brand-ink p-6 text-white sm:p-8">
+        <p className="text-sm font-semibold text-[#BFD8C8]">
+          {isPhoto ? "Fourchette estimée" : "Prix indicatif"}
+        </p>
+        <p className="mt-1 text-[38px] font-black leading-none tracking-[-0.02em] text-[#6EDC97] sm:text-[48px]">
+          {euro(data.min)} – {euro(data.max)}
+        </p>
+        <p className="mt-3 text-[15px] text-[#BFD8C8]">
+          Volume estimé : <strong className="text-white">{data.volume} m³</strong>
+          {isPhoto && ` · d'après ${photoCount} photo${photoCount > 1 ? "s" : ""}`}
+        </p>
+      </div>
+
+      {data.categories.length > 0 && (
+        <ul className="flex flex-wrap gap-2">
+          {data.categories.map((category) => (
+            <li
+              key={category}
+              className="rounded-full bg-brand-soft px-3.5 py-1.5 text-sm font-bold text-brand-ink"
+            >
+              {category}
+            </li>
+          ))}
+        </ul>
+      )}
+
+      <div className="rounded-2xl border border-border p-5 text-[15px]">
+        <div className="flex justify-between gap-4">
+          <span className="text-muted-foreground">Base selon le volume</span>
+          <span className="font-bold text-brand-ink">{euro(data.base)}</span>
+        </div>
+        {data.surcharges.map((surcharge) => (
+          <div key={surcharge.label} className="mt-2.5 flex justify-between gap-4">
+            <span className="text-muted-foreground">{surcharge.label}</span>
+            <span className="font-bold text-brand-ink">+{euro(surcharge.amount)}</span>
+          </div>
+        ))}
+      </div>
+
+      {data.summary && <p className="text-[15px] leading-relaxed text-[#34433A]">{data.summary}</p>}
+
+      <p className="text-[13px] leading-relaxed text-muted-foreground">
+        Estimation indicative, pour un logement vidé de ses occupants. Les pros de votre secteur
+        confirment ou ajustent ce prix après avoir vu vos photos ; vous comparez leurs propositions
+        avant de choisir.
+      </p>
+    </div>
+  );
+}
+
+function AwaitingEmail({
+  email,
+  onResend,
+  onChange,
+}: {
+  email: string;
+  onResend: () => void;
+  onChange: () => void;
+}) {
+  return (
+    <section className="mt-6 rounded-[28px] bg-white p-7 text-center shadow-[0_22px_50px_-30px_rgba(12,61,34,0.4)] sm:p-12">
+      <span className="mx-auto flex size-16 items-center justify-center rounded-2xl bg-brand-soft text-primary">
+        <Mail className="size-8" aria-hidden="true" />
+      </span>
+      <h1 className="mt-5 text-[28px] font-black leading-tight tracking-[-0.02em] text-brand-ink sm:text-[34px]">
+        Votre demande est prête à partir
+      </h1>
+      <p className="mx-auto mt-3 max-w-[30em] text-[17px] leading-relaxed text-[#34433A]">
+        Confirmez votre adresse en cliquant sur le lien envoyé à{" "}
+        <strong className="text-brand-ink">{email}</strong>. Votre demande est transmise aux pros de
+        votre secteur dès que c'est fait, sans rien ressaisir.
+      </p>
+      <p className="mt-3 text-sm text-muted-foreground">
+        Rien reçu ? Regardez dans vos courriers indésirables, ou renvoyez l'e-mail.
+      </p>
+      <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
+        <button type="button" onClick={onResend} className={btnPrimary}>
+          Renvoyer l'e-mail
+        </button>
+        <button type="button" onClick={onChange} className={btnOutline}>
+          Changer d'adresse
+        </button>
+      </div>
+    </section>
+  );
+}
+
+/* ---------- Choix du parcours ---------- */
 
 function ModeChoice({ onChoose }: { onChoose: (mode: Mode) => void }) {
   return (
     <div className="bg-[#F2FAF4]">
-      <div className="mx-auto w-full max-w-[1160px] px-4 pb-24 pt-8 sm:px-6 lg:px-10">
-        <nav aria-label="Fil d'Ariane" className="text-[15px]">
-          <Link to="/" className="text-primary hover:underline">
-            Accueil
-          </Link>
-          <span className="mx-2 text-muted-foreground" aria-hidden="true">
-            /
-          </span>
-          <span className="text-muted-foreground" aria-current="page">
-            Estimation
-          </span>
-        </nav>
+      <div className="mx-auto w-full max-w-[960px] px-4 pb-24 pt-8 sm:px-6 lg:px-10">
+        <Link
+          to="/"
+          className="inline-flex items-center gap-1.5 text-sm font-semibold text-primary hover:underline"
+        >
+          <ArrowLeft className="size-4" aria-hidden="true" /> Accueil
+        </Link>
 
-        <h1 className="mt-6 max-w-[16ch] text-[29px] font-black leading-[1.05] tracking-[-0.03em] text-brand-ink sm:text-[45px]">
-          Comment voulez-vous obtenir votre prix ?
+        <h1 className="mt-6 max-w-[16ch] text-[32px] font-black leading-[1.05] tracking-[-0.03em] text-brand-ink sm:text-[46px]">
+          Comment voulez-vous votre prix ?
         </h1>
-        <p className="mt-4 max-w-[40em] text-[17px] leading-relaxed text-muted-foreground">
-          Deux façons, toutes deux gratuites et sans engagement. Dans les deux cas, les
-          débarrasseurs vérifiés de votre secteur reçoivent votre demande.
+        <p className="mt-4 max-w-[38em] text-[17px] leading-relaxed text-[#34433A]">
+          Deux façons, gratuites et sans engagement. Pas besoin de compte pour commencer : vous le
+          créez à l'envoi.
         </p>
 
-        <div className="mt-10 grid gap-6 lg:grid-cols-2">
+        <div className="mt-9 grid gap-5 md:grid-cols-2">
           <ChoiceCard
             highlighted
-            icon={<Camera className="size-7" />}
-            badge="Prix immédiat"
+            icon={<Camera className="size-7" aria-hidden="true" />}
+            badge="Prix en 2 minutes"
             title="Devis rapide par IA"
-            text="Prenez vos pièces en photo : notre IA calcule le volume, le type d'objets et la fourchette de prix en quelques secondes."
-            steps={CHOICE_STEPS.photo}
-            footnote="Environ 2 minutes"
+            text="Vous prenez des photos, l'IA calcule le volume et vous donne une fourchette de prix."
             cta="Démarrer avec mes photos"
             onClick={() => onChoose("photo")}
           />
           <ChoiceCard
-            icon={<PencilLine className="size-7" />}
+            icon={<PencilLine className="size-7" aria-hidden="true" />}
             badge="Réponses sous 24 à 48 h"
             title="Devis classique"
-            text="Décrivez vous-même ce qu'il y a à débarrasser. Les pros de votre secteur vous envoient leur prix."
-            steps={CHOICE_STEPS.manuel}
-            footnote="Prix communiqué par les pros"
+            text="Vous décrivez le logement, les pros de votre secteur vous envoient leur prix."
             cta="Décrire mon débarras"
             onClick={() => onChoose("manuel")}
           />
         </div>
 
-        <div className="mt-6 grid items-start gap-6 lg:grid-cols-[1.4fr_1fr]">
-          <section className="rounded-3xl bg-white p-6 sm:p-8">
-            <h2 className="text-[20px] font-extrabold text-brand-ink">
-              Ayez ces informations sous la main
-            </h2>
-            <ul className="mt-5 grid gap-x-7 gap-y-3.5 sm:grid-cols-2">
-              {CHECKLIST.map((item) => (
-                <li key={item} className="flex items-start gap-3 text-base leading-snug">
-                  <Check
-                    className="mt-0.5 size-[22px] shrink-0 text-primary"
-                    strokeWidth={2.6}
-                    aria-hidden="true"
-                  />
-                  {item}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-5 text-[15px] leading-relaxed text-muted-foreground">
-              Votre adresse exacte n'est visible que par le pro que vous retenez.
-            </p>
-          </section>
-
-          <aside className="flex flex-col gap-4">
-            <div className="rounded-3xl bg-white p-7">
-              <h2 className="text-xl font-extrabold text-brand-ink">
-                Une situation particulière ?
-              </h2>
-              <p className="mt-2 text-[15px] leading-relaxed text-muted-foreground">
-                Ces débarras ont un parcours adapté.
-              </p>
-              <div className="mt-4 flex flex-col gap-2.5 font-bold text-primary">
-                <Link to="/debarras-succession" className="hover:underline">
-                  Ouvrir un dossier succession
-                </Link>
-                <Link to="/debarras-diogene" className="hover:underline">
-                  Débarras syndrome de Diogène
-                </Link>
-                <Link to="/contact" className="hover:underline">
-                  Je préfère être recontacté
-                </Link>
-              </div>
-            </div>
-          </aside>
+        <div className="mt-8 rounded-3xl bg-white p-6 sm:p-8">
+          <h2 className="text-[19px] font-extrabold text-brand-ink">Ayez ces infos sous la main</h2>
+          <ul className="mt-4 grid gap-x-7 gap-y-3 sm:grid-cols-2">
+            {[
+              "Le code postal du lieu à vider",
+              "L'étage et la présence d'un ascenseur",
+              "Cave, grenier ou garage en plus ?",
+              "Votre date souhaitée (facultatif)",
+            ].map((item) => (
+              <li key={item} className="flex items-start gap-3 text-[16px] leading-snug">
+                <Check
+                  className="mt-0.5 size-5 shrink-0 text-primary"
+                  strokeWidth={3}
+                  aria-hidden="true"
+                />
+                {item}
+              </li>
+            ))}
+          </ul>
+          <p className="mt-5 text-[15px] text-muted-foreground">
+            Une succession ou un cas de Diogène ?{" "}
+            <Link to="/debarras-succession" className="font-bold text-primary hover:underline">
+              Dossier succession
+            </Link>{" "}
+            ·{" "}
+            <Link to="/debarras-diogene" className="font-bold text-primary hover:underline">
+              Syndrome de Diogène
+            </Link>{" "}
+            ·{" "}
+            <Link to="/contact" className="font-bold text-primary hover:underline">
+              Être recontacté
+            </Link>
+          </p>
         </div>
       </div>
     </div>
@@ -1190,8 +1446,6 @@ function ChoiceCard({
   badge,
   title,
   text,
-  steps,
-  footnote,
   cta,
   onClick,
 }: {
@@ -1200,8 +1454,6 @@ function ChoiceCard({
   badge: string;
   title: string;
   text: string;
-  steps: string[];
-  footnote: string;
   cta: string;
   onClick: () => void;
 }) {
@@ -1231,34 +1483,22 @@ function ChoiceCard({
           {badge}
         </span>
       </span>
-      <span className="mt-5 text-[25px] font-black tracking-[-0.01em]">{title}</span>
-      <span className="mt-2.5 text-[17px] leading-relaxed text-muted-foreground">{text}</span>
-      <ol className="mt-5 w-full">
-        {steps.map((step, index) => (
-          <li key={step} className="flex items-start gap-3.5 border-t border-border py-3 text-base">
-            <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-extrabold text-primary">
-              {index + 1}
-            </span>
-            {step}
-          </li>
-        ))}
-      </ol>
-      <span className="mt-auto flex w-full flex-wrap items-center justify-between gap-4 pt-6">
-        <span className="text-[15px] text-muted-foreground">{footnote}</span>
-        <span
-          className={`inline-flex min-h-12 items-center rounded-full px-[22px] text-[15px] font-bold ${
-            highlighted
-              ? "bg-primary text-primary-foreground group-hover:bg-primary/90"
-              : "border-2 border-brand-ink group-hover:bg-brand-ink group-hover:text-white"
-          }`}
-        >
-          {cta}
-        </span>
+      <span className="mt-5 text-[26px] font-black tracking-[-0.01em]">{title}</span>
+      <span className="mt-2 text-[17px] leading-relaxed text-muted-foreground">{text}</span>
+      <span
+        className={`mt-6 inline-flex min-h-12 w-fit items-center gap-2 rounded-full px-[22px] text-[15px] font-bold ${
+          highlighted
+            ? "bg-primary text-primary-foreground group-hover:bg-primary/90"
+            : "border-2 border-brand-ink group-hover:bg-brand-ink group-hover:text-white"
+        }`}
+      >
+        {cta} <ArrowRight className="size-4" aria-hidden="true" />
       </span>
     </button>
   );
 }
 
+/** Un compte professionnel ne peut pas déposer de demande de devis client. */
 function EstimationRoute() {
   const { user, isPro, isAdmin, rolesLoading } = useAuth();
 
@@ -1271,12 +1511,12 @@ function EstimationRoute() {
           comptes clients — retrouvez vos opportunités dans votre espace pro.
         </p>
         <div className="mt-7 flex flex-wrap justify-center gap-3">
-          <Button asChild>
-            <Link to="/pro/dashboard">Mon espace professionnel</Link>
-          </Button>
-          <Button asChild variant="outline">
-            <Link to="/">Retour à l'accueil</Link>
-          </Button>
+          <Link to="/pro/dashboard" className={btnPrimary}>
+            Mon espace professionnel
+          </Link>
+          <Link to="/" className={btnOutline}>
+            Retour à l'accueil
+          </Link>
         </div>
       </div>
     );

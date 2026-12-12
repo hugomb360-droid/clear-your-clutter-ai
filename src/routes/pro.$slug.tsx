@@ -1,10 +1,11 @@
 import { createFileRoute, Link, notFound } from "@tanstack/react-router";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { Building2, MapPin, ShieldCheck, Star, Hammer, ArrowLeft } from "lucide-react";
+import { Building2, MapPin, ShieldCheck, Star, Hammer, ArrowLeft, Euro } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { publicProfessionalsQuery } from "@/lib/public-profiles.queries";
 import { averageRating, regionsFor, verifiedBadge } from "@/lib/public-profiles";
+import { priceLabel } from "@/lib/pro-places";
 
 export const Route = createFileRoute("/pro/$slug")({
   loader: async ({ context, params }) => {
@@ -41,7 +42,7 @@ function PublicProfilePage() {
           </div>
           <Button asChild><Link to="/estimation">Demander une estimation</Link></Button>
         </div>
-        <div className="mt-8 flex flex-wrap gap-x-10 gap-y-4 border-t border-border pt-6"><span className="inline-flex items-center gap-2"><Star className="size-5 text-proposal-gold" />{rating === null ? "Pas encore d’avis" : `${rating.toFixed(1)} / 5 · ${pro.reviews.length} avis`}</span><span className="inline-flex items-center gap-2 text-muted-foreground"><Hammer className="size-5" />{pro.completed_count} chantier{pro.completed_count > 1 ? "s" : ""} confirmé{pro.completed_count > 1 ? "s" : ""} via la plateforme</span></div>
+        <div className="mt-8 flex flex-wrap gap-x-10 gap-y-4 border-t border-border pt-6"><span className="inline-flex items-center gap-2"><Star className="size-5 text-proposal-gold" />{rating === null ? "Pas encore d’avis" : `${rating.toFixed(1)} / 5 · ${pro.reviews.length} avis`}</span>{priceLabel(pro) && <span className="inline-flex items-center gap-2 font-semibold"><Euro className="size-5 text-primary" />Prix moyen : {priceLabel(pro)}</span>}<span className="inline-flex items-center gap-2 text-muted-foreground"><Hammer className="size-5" />{pro.completed_count} chantier{pro.completed_count > 1 ? "s" : ""} confirmé{pro.completed_count > 1 ? "s" : ""} via la plateforme</span></div>
       </div>
     </header>
     <div className="mx-auto grid max-w-6xl gap-10 px-4 py-10 lg:grid-cols-[1fr_300px]">

@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import { ArrowUpRight, Building2, ShieldCheck, Star, MapPin } from "lucide-react";
 import { averageRating, verifiedBadge, type PublicPro } from "@/lib/public-profiles";
+import { priceLabel } from "@/lib/pro-places";
 export function PublicProCard({ pro, rank }: { pro: PublicPro; rank?: number | undefined }) {
   const rating = averageRating(pro.reviews);
   return (
@@ -40,6 +41,9 @@ export function PublicProCard({ pro, rank }: { pro: PublicPro; rank?: number | u
           ? "Pas encore d’avis"
           : `${rating.toFixed(1)} / 5 · ${pro.reviews.length} avis`}
       </p>
+      {priceLabel(pro) && (
+        <p className="mt-2 text-sm font-semibold text-brand-ink">Prix moyen : {priceLabel(pro)}</p>
+      )}
       <p className="mt-2 flex items-start gap-2 text-sm text-muted-foreground">
         <MapPin className="mt-0.5 size-4 shrink-0" />
         <span>Zones : {pro.postal_codes.join(", ")}</span>
