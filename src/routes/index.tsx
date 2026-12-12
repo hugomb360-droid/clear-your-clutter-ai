@@ -325,36 +325,6 @@ function Home() {
         </ul>
       </section>
 
-      {/* Carte de France des pros */}
-      <section id="carte" className={`${section} scroll-mt-20`}>
-        <div className={wrap}>
-          <div className="flex flex-wrap items-end justify-between gap-6">
-            <div>
-              <h2 className={h2}>Les pros près de chez vous</h2>
-              <p className={lead}>
-                Cliquez sur votre ville, découvrez les débarrasseurs qui interviennent chez vous,
-                puis ouvrez leur profil : avis, photos de chantiers et prix moyen au m³.
-              </p>
-            </div>
-            <Link to="/debarras" className={`${btnOutline} min-h-11 px-5 text-[15px]`}>
-              Voir les {CITIES.length} villes
-            </Link>
-          </div>
-          <div className="mt-9">
-            <Suspense
-              fallback={
-                <div
-                  className="h-[560px] w-full animate-pulse rounded-[28px] bg-[#F2FAF4]"
-                  aria-hidden="true"
-                />
-              }
-            >
-              <FranceProsMap />
-            </Suspense>
-          </div>
-        </div>
-      </section>
-
       {/* Services */}
       <section id="services" className={`${section} scroll-mt-20`}>
         <div className={wrap}>
@@ -408,6 +378,36 @@ function Home() {
                 </Link>
               );
             })}
+          </div>
+        </div>
+      </section>
+
+      {/* Carte de France des pros */}
+      <section id="carte" className={`${section} scroll-mt-20`}>
+        <div className={wrap}>
+          <div className="flex flex-wrap items-end justify-between gap-6">
+            <div>
+              <h2 className={h2}>Les pros près de chez vous</h2>
+              <p className={lead}>
+                Cliquez sur votre ville, découvrez les débarrasseurs qui interviennent chez vous,
+                puis ouvrez leur profil : avis, photos de chantiers et prix moyen au m³.
+              </p>
+            </div>
+            <Link to="/debarras" className={`${btnOutline} min-h-11 px-5 text-[15px]`}>
+              Voir les {CITIES.length} villes
+            </Link>
+          </div>
+          <div className="mt-9">
+            <Suspense
+              fallback={
+                <div
+                  className="h-[560px] w-full animate-pulse rounded-[28px] bg-[#F2FAF4]"
+                  aria-hidden="true"
+                />
+              }
+            >
+              <FranceProsMap />
+            </Suspense>
           </div>
         </div>
       </section>
