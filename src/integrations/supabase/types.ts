@@ -25,6 +25,7 @@ export type Database = {
           quote_id: string
           status: string
         }
+        ComputedFields: never
         Insert: {
           available_date?: string | null
           created_at?: string
@@ -69,6 +70,7 @@ export type Database = {
           status: string
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           admin_note?: string | null
           bid_id: string
@@ -122,6 +124,7 @@ export type Database = {
           storage_path: string
           uploaded_by: string
         }
+        ComputedFields: never
         Insert: {
           bid_id: string
           created_at?: string
@@ -164,6 +167,7 @@ export type Database = {
           recycling: string
           volume_m3: number
         }
+        ComputedFields: never
         Insert: {
           bid_id: string
           created_at?: string
@@ -209,6 +213,7 @@ export type Database = {
           transfer_error: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           amount_total: number
           bid_id: string
@@ -277,6 +282,7 @@ export type Database = {
           push_enabled: boolean
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           email_enabled?: boolean
           pro_id: string
@@ -311,8 +317,9 @@ export type Database = {
           push_state: string
           quote_id: string
           read_at: string | null
-          summary: Json
+          summary: NonNullable<Json>
         }
+        ComputedFields: never
         Insert: {
           attempted_at?: string | null
           attempts?: number
@@ -324,7 +331,7 @@ export type Database = {
           push_state?: string
           quote_id: string
           read_at?: string | null
-          summary: Json
+          summary: NonNullable<Json>
         }
         Update: {
           attempted_at?: string | null
@@ -337,7 +344,7 @@ export type Database = {
           push_state?: string
           quote_id?: string
           read_at?: string | null
-          summary?: Json
+          summary?: NonNullable<Json>
         }
         Relationships: [
           {
@@ -369,7 +376,6 @@ export type Database = {
           phone: string | null
           portfolio_paths: string[]
           postal_codes: string[]
-          price_per_m3: number | null
           public_enabled: boolean
           public_slug: string | null
           service_types: string[]
@@ -381,6 +387,7 @@ export type Database = {
           user_id: string
           verified: boolean
         }
+        ComputedFields: never
         Insert: {
           company_name: string
           created_at?: string
@@ -393,7 +400,6 @@ export type Database = {
           phone?: string | null
           portfolio_paths?: string[]
           postal_codes?: string[]
-          price_per_m3?: number | null
           public_enabled?: boolean
           public_slug?: string | null
           service_types?: string[]
@@ -417,7 +423,6 @@ export type Database = {
           phone?: string | null
           portfolio_paths?: string[]
           postal_codes?: string[]
-          price_per_m3?: number | null
           public_enabled?: boolean
           public_slug?: string | null
           service_types?: string[]
@@ -438,6 +443,7 @@ export type Database = {
           pro_id: string
           token: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -469,6 +475,7 @@ export type Database = {
           phone: string | null
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email?: string | null
@@ -496,6 +503,7 @@ export type Database = {
           phone: string | null
           quote_id: string
         }
+        ComputedFields: never
         Insert: {
           address?: string | null
           created_at?: string
@@ -529,6 +537,7 @@ export type Database = {
           quote_id: string
           storage_path: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -572,6 +581,7 @@ export type Database = {
           updated_at: string
           volume_m3: number | null
         }
+        ComputedFields: never
         Insert: {
           ai_analysis?: Json | null
           city?: string | null
@@ -625,6 +635,7 @@ export type Database = {
           phone: string
           profession: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           email: string
@@ -659,6 +670,7 @@ export type Database = {
           rating: number
           updated_at: string
         }
+        ComputedFields: never
         Insert: {
           bid_id: string
           client_id: string
@@ -710,6 +722,7 @@ export type Database = {
           remote_keys: boolean
           valuables: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           deadline: string
@@ -749,6 +762,7 @@ export type Database = {
           role: Database["public"]["Enums"]["app_role"]
           user_id: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           id?: string
@@ -789,11 +803,10 @@ export type Database = {
         Returns: boolean
       }
       is_public_pro_media: { Args: { path: string }; Returns: boolean }
-      list_public_pro_prices: {
-        Args: never
-        Returns: { price_per_m3: number; slug: string }[]
+      list_public_professionals: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
       }
-      list_public_professionals: { Args: never; Returns: Json }
       pro_covers_postal: {
         Args: { _postal: string; _user_id: string }
         Returns: boolean
