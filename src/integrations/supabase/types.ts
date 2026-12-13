@@ -376,6 +376,7 @@ export type Database = {
           phone: string | null
           portfolio_paths: string[]
           postal_codes: string[]
+          price_per_m3: number | null
           public_enabled: boolean
           public_slug: string | null
           service_types: string[]
@@ -400,6 +401,7 @@ export type Database = {
           phone?: string | null
           portfolio_paths?: string[]
           postal_codes?: string[]
+          price_per_m3?: number | null
           public_enabled?: boolean
           public_slug?: string | null
           service_types?: string[]
@@ -423,6 +425,7 @@ export type Database = {
           phone?: string | null
           portfolio_paths?: string[]
           postal_codes?: string[]
+          price_per_m3?: number | null
           public_enabled?: boolean
           public_slug?: string | null
           service_types?: string[]
@@ -803,6 +806,13 @@ export type Database = {
         Returns: boolean
       }
       is_public_pro_media: { Args: { path: string }; Returns: boolean }
+      list_public_pro_prices: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          price_per_m3: number
+          slug: string
+        }[]
+      }
       list_public_professionals: {
         Args: Record<PropertyKey, never>
         Returns: Json

@@ -43,6 +43,13 @@
       "when": 1794434051673,
       "tag": "0005_restrict_reviews_select",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797182081589,
+      "tag": "0006_apply_existing_pro_price_per_m3",
+      "breakpoints": true
     }
   ]
 }
