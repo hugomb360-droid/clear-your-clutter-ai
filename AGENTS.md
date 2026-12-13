@@ -12,6 +12,7 @@
 - Succession dossiers extend normal quotes through a private `succession_details` table; use the authenticated transactional creation function so contact information and dossier metadata stay together.
 - Completion reports use professional-declared `mission_reports` data and authenticated signed before/after photos; generate PDF blobs in the browser with an embedded Unicode font to avoid server filesystem assumptions and preserve accents.
 - Referral contact submissions are validated public server functions with write-only privileged access, a database submission throttle, and administrator-only reads; never expose contact rows publicly.
+- Contact sends a fixed owner-only template through managed email with server/client validation, a honeypot, stable submission idempotency and Reply-To; confirm success only after acceptance, preserving input on failure.
 - Keep succession editorial guidance in its own browser-safe component, passed into the shared service page, so the dedicated guide does not alter other service pages.
 - Publish quotes only after contacts and photos persist; database publication triggers create private recipient-specific in-app notification events with a once-only publication timestamp.
 - Push delivery handles one professional event per signed-capability request through Firebase's connector; bounded retries run on subsequent publication or recipient dashboard access, not permanent polling, so quiet-period recovery can be delayed.

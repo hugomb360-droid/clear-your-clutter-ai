@@ -1,4 +1,5 @@
 # Succession et prescripteurs
+- [x] Contact : envoi réel à clientclearo@gmail.com confirmé dans les événements email ; quatre tests réussis, confirmation et conservation du message après panne vérifiées dans le navigateur. Publication nécessaire pour le site en ligne.
 - [x] Tableau de bord administrateur : trois étapes financières, commissions réelles séparées des tests, alertes et actualisation toutes les 15 secondes ; 29 tests réussis, session admin, versements enregistrés, liens d’alertes et affichage mobile vérifiés sans transaction.
 - [x] Profils publics professionnels avec médias choisis, avis réels et chantiers confirmés.
 - [x] Complétion du profil, pièces privées et validation administrateur des justificatifs ; auto-vérification refusée en session pro.

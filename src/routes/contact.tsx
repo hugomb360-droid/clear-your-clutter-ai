@@ -1,11 +1,15 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Camera, FileCheck2, Hammer, Landmark, Mail, MessageCircle, Phone } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useServerFn } from "@tanstack/react-start";
+import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Breadcrumb, btnPrimary, wrap } from "@/components/site/page-kit";
+import { contactSchema } from "@/lib/contact";
+import { submitContact } from "@/lib/contact.functions";
 
 export const Route = createFileRoute("/contact")({
   head: () => ({
@@ -55,7 +59,11 @@ const SHORTCUTS = [
 ] as const;
 
 function Contact() {
-  const [sending, setSending] = useState(false);
+  const send = useServerFn(submitContact);
+  const mutation = useMutation({ mutationFn: send, retry: false });
+  const sending = mutation.isPending;
+  const submissionId = useRef<string | null>(null);
+  const [feedback, setFeedback] = useState<{ sent: boolean; text: string } | null>(null);
 
   return (
     <main className="bg-[#F2FAF4] pb-16 pt-6 sm:pb-24">
@@ -116,16 +124,37 @@ function Contact() {
 
           <form
             className="rounded-[28px] bg-white p-6 shadow-[0_18px_40px_-22px_rgba(0,127,61,0.45)] sm:p-10"
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault();
-              setSending(true);
-              setTimeout(() => {
-                setSending(false);
-                (event.target as HTMLFormElement).reset();
+              if (sending) return;
+              const form = event.currentTarget;
+              const fields = new FormData(form);
+              submissionId.current ??= crypto.randomUUID();
+              const parsed = contactSchema.safeParse({
+                name: fields.get("name"), email: fields.get("email"),
+                message: fields.get("message"), website: fields.get("website"),
+                submissionId: submissionId.current,
+              });
+              if (!parsed.success) {
+                setFeedback({ sent: false, text: parsed.error.issues[0]?.message ?? "Vérifiez les champs du formulaire." });
+                return;
+              }
+              setFeedback(null);
+              try {
+                const result = await mutation.mutateAsync({ data: parsed.data });
+                if (!result.sent) {
+                  setFeedback({ sent: false, text: result.error });
+                  return;
+                }
+                form.reset();
+                submissionId.current = null;
+                setFeedback({ sent: true, text: "Message envoyé. L'équipe Débarras France vous répond très vite." });
                 toast.success("Message envoyé", {
                   description: "L'équipe Débarras France vous répond très vite.",
                 });
-              }, 500);
+              } catch {
+                setFeedback({ sent: false, text: "Votre message n'a pas pu être transmis. Réessayez ou écrivez directement à clientclearo@gmail.com." });
+              }
             }}
           >
             <h2 className="text-2xl font-extrabold text-brand-ink">Écrivez-nous</h2>
@@ -136,6 +165,8 @@ function Contact() {
                   id="name"
                   name="name"
                   required
+                  maxLength={100}
+                  autoComplete="name"
                   placeholder="Camille Durand"
                   className="h-12 rounded-xl"
                 />
@@ -147,6 +178,8 @@ function Contact() {
                   name="email"
                   type="email"
                   required
+                  maxLength={255}
+                  autoComplete="email"
                   placeholder="vous@email.fr"
                   className="h-12 rounded-xl"
                 />
@@ -158,10 +191,16 @@ function Contact() {
                   name="message"
                   required
                   rows={6}
+                  maxLength={3000}
                   placeholder="Votre message"
                   className="rounded-xl"
                 />
               </div>
+              <div className="hidden" aria-hidden="true">
+                <label htmlFor="contact-website">Site web</label>
+                <input id="contact-website" name="website" tabIndex={-1} autoComplete="off" />
+              </div>
+              {feedback && <p role={feedback.sent ? "status" : "alert"} className={feedback.sent ? "text-sm text-primary" : "text-sm text-destructive"}>{feedback.text}</p>}
               <button type="submit" disabled={sending} className={`${btnPrimary} w-full`}>
                 {sending ? "Envoi..." : "Envoyer"}
               </button>
