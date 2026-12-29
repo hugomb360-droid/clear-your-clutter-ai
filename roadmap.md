@@ -19,5 +19,6 @@
 - [x] 12 tests de règles ; dossier connecté, fin de chantier et téléchargement PDF vérifiés sans paiement. Trois pages PDF inspectées : aucun chevauchement ni texte tronqué.
 # Campagne Meta Paris
 - [x] Suivi Meta (navigateur + serveur) et bandeau cookies installés ; refus, accord, page Confidentialité et envoi de l'estimation vérifiés dans le navigateur, 2 tests réussis. Réception par Meta non encore visible ; publication nécessaire pour le site en ligne.
-- [ ] Textes des annonces à faire approuver par Hugo.
-- [ ] Budget exact et création de la campagne en pause : accord d'Hugo nécessaire.
+- [x] Textes des annonces approuvés par Hugo.
+- [x] Campagne « Paris – Demandes d'estimation » créée en pause à 5 €/jour avec quatre annonces ; relue et conforme.
+- [ ] Activation de la campagne : accord d'Hugo nécessaire ; pros parisiens à valider et IBAN à terminer avant diffusion.
