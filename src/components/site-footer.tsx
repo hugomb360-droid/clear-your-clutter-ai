@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import clearoLogo from "@/assets/clearo-logo-black.png";
 import { CITIES } from "@/lib/cities";
+import { openCookieSettings } from "@/components/consent-banner";
 import { CONTACT_EMAIL, PRACTICAL_LINKS, PRO_LINKS, SERVICE_LINKS } from "@/lib/site-nav";
 
 const linkClass = "text-[15px] text-[#BFD8C8] hover:text-white hover:underline";
@@ -46,6 +47,9 @@ export function SiteFooter() {
             <Link to="/confidentialite" className={linkClass}>
               Confidentialité
             </Link>
+            <button type="button" onClick={openCookieSettings} className={`text-left ${linkClass}`}>
+              Paramètres des cookies
+            </button>
           </nav>
         </div>
 

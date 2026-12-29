@@ -53,6 +53,9 @@ const searchSchema = z.object({
   type: z.enum(["photo", "manuel"]).optional(),
 });
 
+import { trackMetaLead } from "@/lib/meta-pixel";
+import { reportMetaLead } from "@/lib/meta-lead.functions";
+
 export const Route = createFileRoute("/estimation")({
   validateSearch: searchSchema,
   head: () => ({
@@ -222,6 +225,7 @@ function EstimationPage() {
   const { type: requestedMode } = Route.useSearch();
   const { user } = useAuth();
   const estimate = useServerFn(estimateClearance);
+  const reportLead = useServerFn(reportMetaLead);
   const fileInput = useRef<HTMLInputElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -412,6 +416,9 @@ function EstimationPage() {
       });
       setResult(estimation);
       setResultSignature(signature);
+      void trackMetaLead().then((lead) => {
+        if (lead) void reportLead({ data: lead });
+      });
       return true;
     } catch (error) {
       toast.error("Estimation impossible", {

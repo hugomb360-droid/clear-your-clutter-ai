@@ -26,7 +26,7 @@ function Privacy() {
     <LegalPage
       crumb="Confidentialité"
       title="Politique de confidentialité"
-      updated="14 novembre 2026"
+      updated="29 décembre 2026"
       intro={
         <p>
           Cette page explique quelles données personnelles {B} collecte lorsque vous utilisez le
@@ -271,11 +271,19 @@ function Privacy() {
           title: "Cookies et stockage local",
           body: (
             <p>
-              Le site n'utilise que des cookies et stockages techniques indispensables : maintien de
-              votre session de connexion, enregistrement temporaire du brouillon de votre demande
-              dans votre navigateur, préférence de notifications. Ils ne nécessitent pas de
-              consentement. Aucun cookie publicitaire, de réseau social ou de mesure d'audience
-              tiers n'est déposé. Si cela change, un bandeau de choix sera mis en place.
+              Le site utilise des cookies et stockages techniques indispensables : maintien de votre
+              session de connexion, enregistrement temporaire du brouillon de votre demande dans
+              votre navigateur, préférence de notifications. Ils ne nécessitent pas de consentement.
+              Les visites sont comptées sans vous identifier. Avec votre accord, donné dans le
+              bandeau de choix, nous mesurons aussi les clics et nous utilisons le suivi
+              publicitaire de Meta (Facebook et Instagram) : des cookies publicitaires sont alors
+              déposés, et la consultation des pages ainsi que l'obtention d'une estimation sont
+              signalées à Meta Platforms Ireland Ltd depuis votre navigateur et depuis notre
+              serveur (adresse IP, navigateur utilisé, identifiants de cookies Meta), afin de
+              mesurer et d'optimiser nos publicités. Aucun nom, e-mail, téléphone, adresse ni photo
+              n'est transmis à Meta. Sans accord, rien n'est envoyé à Meta. Vous pouvez modifier ou
+              retirer votre choix à tout moment via le lien « Paramètres des cookies » en bas de
+              chaque page ; un refus est conservé six mois, un accord douze mois.
             </p>
           ),
         },

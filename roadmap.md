@@ -17,3 +17,7 @@
 - [x] Données réelles de fin de chantier et rapport PDF privé téléchargeable.
 - [x] Page prescripteurs et formulaire enregistré avec visibilité administrateur.
 - [x] 12 tests de règles ; dossier connecté, fin de chantier et téléchargement PDF vérifiés sans paiement. Trois pages PDF inspectées : aucun chevauchement ni texte tronqué.
+# Campagne Meta Paris
+- [x] Suivi Meta (navigateur + serveur) et bandeau cookies installés ; refus, accord, page Confidentialité et envoi de l'estimation vérifiés dans le navigateur, 2 tests réussis. Réception par Meta non encore visible ; publication nécessaire pour le site en ligne.
+- [ ] Textes des annonces à faire approuver par Hugo.
+- [ ] Budget exact et création de la campagne en pause : accord d'Hugo nécessaire.
